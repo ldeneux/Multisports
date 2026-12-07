@@ -176,6 +176,7 @@ export async function syncClubCompetitions(formData) {
   let competitionsOk = 0;
   let competitionsFailed = [];
   let resultsWritten = 0;
+  let relaysWritten = 0;
 
   try {
     const cheerio = await import("cheerio");
@@ -353,16 +354,35 @@ export async function syncClubCompetitions(formData) {
         // est nagé en Nage Libre par tout le monde.
         const leadoffStroke = isMedley ? "Dos" : "Nage Libre";
 
+        // Les temps intermédiaires peuvent être donnés tous les 25 m (ou 50 m) : on ne
+        // peut donc pas lire le split n°N comme « fin du relayeur N ». On retrouve
+        // plutôt le cumul à la distance exacte (relayeur N = N x distance du relayeur),
+        // avec le temps d'équipe pour le dernier relayeur si son split est absent.
+        const shape = relayInfo.eventName.match(/^(\d+)x(\d+)/);
+        const nbLegs = shape ? parseInt(shape[1], 10) : null;
+        const legDistance = shape ? parseInt(shape[2], 10) : null;
+        const teamTimeMs = parseSwimtimeAttr($el.attr("swimtime"));
+        const hasLegSplits = !!legDistance && splitEls.some((sp) => sp.distance % legDistance === 0);
+        const cumulativeAt = (position) => {
+          if (hasLegSplits) {
+            const exact = splitEls.find((sp) => sp.distance === position * legDistance);
+            if (exact?.cumulativeMs != null) return exact.cumulativeMs;
+            if (nbLegs && position === nbLegs && teamTimeMs != null) return teamTimeMs;
+            return null;
+          }
+          // Repli (ancien comportement) : un split par relayeur, dans l'ordre.
+          return nbLegs && splitEls.length === nbLegs ? splitEls[position - 1]?.cumulativeMs ?? null : null;
+        };
+
         const legs = positions.map((p) => {
-          const split = splitEls[p.number - 1];
-          const prevMs = p.number === 1 ? 0 : splitEls[p.number - 2]?.cumulativeMs ?? null;
-          const legTimeMs =
-            split?.cumulativeMs != null && prevMs != null ? split.cumulativeMs - prevMs : null;
+          const cumulativeMs = cumulativeAt(p.number);
+          const prevMs = p.number === 1 ? 0 : cumulativeAt(p.number - 1);
+          const legTimeMs = cumulativeMs != null && prevMs != null ? cumulativeMs - prevMs : null;
           return {
             position: p.number,
             swimmerId: p.swimmerId,
             legTimeMs,
-            cumulativeMs: split?.cumulativeMs ?? null,
+            cumulativeMs,
           };
         });
 
@@ -378,12 +398,11 @@ export async function syncClubCompetitions(formData) {
         });
 
         const leadoff = legs.find((l) => l.position === 1);
-        const firstSplit = splitEls[0];
-        if (leadoff && firstSplit && leadoff.legTimeMs != null) {
+        if (leadoff && legDistance && leadoff.legTimeMs != null) {
           pendingLeadoffs.push({
             ffnResultId: `${$el.attr("id")}-relais1`,
             swimmerId: leadoff.swimmerId,
-            eventName: `${firstSplit.distance} ${leadoffStroke}`,
+            eventName: `${legDistance} ${leadoffStroke}`,
             gender: swimmersById[leadoff.swimmerId].gender,
             time_ms: leadoff.legTimeMs,
             relayFfnResultId: $el.attr("id"),
@@ -464,58 +483,66 @@ export async function syncClubCompetitions(formData) {
       }
 
       // Équipes de relais (classement complet, tous clubs) + leurs relayeurs.
+      // Une erreur ici ne doit ni bloquer les autres compétitions ni passer
+      // inaperçue : elle est remontée dans le résumé de synchro.
       if (relayTeamRows.length > 0) {
-        const teamPayload = relayTeamRows.map((t) => ({
-          competition_id: compRow.id,
-          ffn_result_id: t.ffnResultId,
-          event_name: t.eventName,
-          gender: t.gender,
-          club: clubsById[t.clubId] || null,
-          ffn_club_id: t.clubId || null,
-          team_time_ms: t.teamTimeMs,
-          place: t.place,
-          points: t.points,
-        }));
+        try {
+          // Dédoublonnage : un même relais ne doit apparaître qu'une fois dans le lot
+          // (sinon Postgres refuse tout l'upsert).
+          const teamsByFfnId = new Map();
+          relayTeamRows.forEach((t) => teamsByFfnId.set(t.ffnResultId, t));
+          const uniqueTeams = [...teamsByFfnId.values()];
 
-        const { data: upsertedTeams, error: teamsError } = await supabase
-          .from("swim_relay_teams")
-          .upsert(teamPayload, { onConflict: "competition_id,ffn_result_id" })
-          .select();
-        if (teamsError) {
-          throw new Error(
-            `Écriture équipes de relais impossible (${teamsError.message}). As-tu bien joué le script 13-natation-relay-teams.sql ?`
-          );
-        }
+          const teamPayload = uniqueTeams.map((t) => ({
+            competition_id: compRow.id,
+            ffn_result_id: t.ffnResultId,
+            event_name: t.eventName,
+            gender: t.gender,
+            club: clubsById[t.clubId] || null,
+            ffn_club_id: t.clubId || null,
+            team_time_ms: t.teamTimeMs,
+            place: t.place,
+            points: t.points,
+          }));
 
-        const teamUuidByFfnId = {};
-        (upsertedTeams ?? []).forEach((t) => {
-          teamUuidByFfnId[t.ffn_result_id] = t.id;
-        });
+          const { data: upsertedTeams, error: teamsError } = await supabase
+            .from("swim_relay_teams")
+            .upsert(teamPayload, { onConflict: "competition_id,ffn_result_id" })
+            .select();
+          if (teamsError) throw new Error(`équipes de relais : ${teamsError.message}`);
+          relaysWritten += teamPayload.length;
 
-        const legPayload = [];
-        relayTeamRows.forEach((t) => {
-          const teamUuid = teamUuidByFfnId[t.ffnResultId];
-          if (!teamUuid) return;
-          t.legs.forEach((leg) => {
-            const swimmerUuid = swimmerUuidByFfnId[leg.swimmerId];
-            if (!swimmerUuid) return;
-            legPayload.push({
-              relay_team_id: teamUuid,
-              position: leg.position,
-              swimmer_id: swimmerUuid,
-              leg_time_ms: leg.legTimeMs,
-              cumulative_time_ms: leg.cumulativeMs,
+          const teamUuidByFfnId = {};
+          (upsertedTeams ?? []).forEach((t) => {
+            teamUuidByFfnId[t.ffn_result_id] = t.id;
+          });
+
+          const legsByKey = new Map();
+          uniqueTeams.forEach((t) => {
+            const teamUuid = teamUuidByFfnId[t.ffnResultId];
+            if (!teamUuid) return;
+            t.legs.forEach((leg) => {
+              const swimmerUuid = swimmerUuidByFfnId[leg.swimmerId];
+              if (!swimmerUuid) return;
+              legsByKey.set(`${teamUuid}-${leg.position}`, {
+                relay_team_id: teamUuid,
+                position: leg.position,
+                swimmer_id: swimmerUuid,
+                leg_time_ms: leg.legTimeMs,
+                cumulative_time_ms: leg.cumulativeMs,
+              });
             });
           });
-        });
+          const legPayload = [...legsByKey.values()];
 
-        if (legPayload.length > 0) {
-          const { error: legsError } = await supabase
-            .from("swim_relay_legs")
-            .upsert(legPayload, { onConflict: "relay_team_id,position" });
-          if (legsError) {
-            throw new Error(`Écriture relayeurs impossible (${legsError.message}).`);
+          if (legPayload.length > 0) {
+            const { error: legsError } = await supabase
+              .from("swim_relay_legs")
+              .upsert(legPayload, { onConflict: "relay_team_id,position" });
+            if (legsError) throw new Error(`relayeurs : ${legsError.message}`);
           }
+        } catch (relayErr) {
+          competitionsFailed.push(`${comp.name} (${String(relayErr?.message || relayErr)})`);
         }
       }
     }
@@ -533,7 +560,7 @@ export async function syncClubCompetitions(formData) {
     }
 
     const summary =
-      `${competitionsFound} compétition(s) trouvée(s), ${competitionsOk} lue(s), ${resultsWritten} résultat(s).` +
+      `${competitionsFound} compétition(s) trouvée(s), ${competitionsOk} lue(s), ${resultsWritten} résultat(s), ${relaysWritten} équipe(s) de relais.` +
       (competitionsFailed.length > 0
         ? ` Échecs : ${competitionsFailed.slice(0, 5).join(" · ")}${competitionsFailed.length > 5 ? "…" : ""}`
         : "");
