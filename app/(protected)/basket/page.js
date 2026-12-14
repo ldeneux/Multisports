@@ -8,6 +8,8 @@ import ComputeClassementButton from "@/components/ComputeClassementButton";
 import SeasonSelect from "@/components/SeasonSelect";
 import ConfirmSubmitButton from "@/components/ConfirmSubmitButton";
 import MatchStatsPdfButton from "@/components/MatchStatsPdfButton";
+import StatsDashboard from "@/components/StatsDashboard";
+import { buildDashboardData } from "@/lib/statsDashboard";
 import {
   RadarChart,
   StackedBarChart,
@@ -1228,32 +1230,19 @@ function StatsTab({
   selectedPhase,
   statsPlayers,
   statsRows,
+  statsPeriodRows,
   selectedPlayerId,
   statsQueryBase,
   statsMatchFocus,
 }) {
-  const stats = computeTeamStats(playedMatches);
-
-  // % de points vs la meilleure marqueuse, à domicile vs à l'extérieur, par
-  // joueuse. us_is_team1 = domicile, par la même convention que le reste de
-  // l'appli (équipe 1 = domicile côté FFBB).
-  const matchesById = new Map(playedMatches.map((m) => [m.id, m]));
-  const statsContext = buildStatsContext(statsRows, phases);
-  const noteRanking = statsPlayers
-    .map((p) => {
-      const agg = aggregatePlayerStats(p.id, statsRows, matchesById, statsContext);
-      if (agg.perMatch.length === 0) return null;
-      const home = agg.perMatch.filter((m) => matchesById.get(m.matchId)?.us_is_team1 === true);
-      const away = agg.perMatch.filter((m) => matchesById.get(m.matchId)?.us_is_team1 === false);
-      return {
-        label: p.name,
-        left: avgPctVsBest(home) ?? 0,
-        right: avgPctVsBest(away) ?? 0,
-        highlight: p.id === selectedPlayerId,
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => b.left + b.right - (a.left + a.right));
+  // Nouveau tableau de bord (Équipe / Individuel / Classement) : un petit JSON
+  // calculé ici, tout le reste se passe dans le composant client.
+  const dashboardData = buildDashboardData({
+    playedMatches,
+    players: statsPlayers,
+    statsRows,
+    periodRows: statsPeriodRows,
+  });
 
   return (
     <div className="space-y-4">
@@ -1331,78 +1320,7 @@ function StatsTab({
         )
       )}
 
-      <details open className="space-y-4">
-        <summary className="cursor-pointer text-sm font-semibold text-navy">Statistiques équipe</summary>
-
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          {!stats ? (
-            <div className="rounded-card bg-white p-6 text-center text-sm text-ink/50 shadow-sm">
-              Pas encore de match joué pour calculer un bilan.
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-card bg-white shadow-sm">
-              <div className="bg-navy px-4 py-2 text-white">
-                <p className="font-display text-sm uppercase tracking-tight">Bilan de la saison</p>
-              </div>
-              <table className="w-full">
-                <tbody>
-                  <StatRow label="Matchs joués" value={stats.played} />
-                  <StatRow label="Bilan" value={`${stats.wins}V - ${stats.losses}D`} />
-                  <StatRow label="Bilan à domicile" value={stats.homeRecord} />
-                  <StatRow label="Bilan à l'extérieur" value={stats.awayRecord} />
-                  <StatRow label="Points marqués / match" value={stats.pointsForAvg.toFixed(1)} />
-                  <StatRow label="Points encaissés / match" value={stats.pointsAgainstAvg.toFixed(1)} />
-                  <StatRow
-                    label="Écart moyen"
-                    value={`${stats.diffAvg > 0 ? "+" : ""}${stats.diffAvg.toFixed(1)}`}
-                  />
-                  <StatRow
-                    label="Série en cours"
-                    value={stats.currentStreak.type ? `${stats.currentStreak.count}${stats.currentStreak.type}` : "—"}
-                  />
-                  {stats.best && (
-                    <StatRow label="Meilleure perf." value={`+${stats.best.diff} vs ${stats.best.opponent}`} />
-                  )}
-                  {stats.worst && stats.worst.diff < 0 && (
-                    <StatRow label="Plus large défaite" value={`${stats.worst.diff} vs ${stats.worst.opponent}`} />
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="rounded-card bg-white p-4 shadow-sm">
-            <p className="mb-2 text-sm font-semibold text-navy">
-              Points vs meilleure marqueuse — domicile vs extérieur
-            </p>
-            {noteRanking.length === 0 ? (
-              <p className="text-xs text-ink/40">Pas encore de statistiques par joueuse.</p>
-            ) : (
-              <PyramidChart items={noteRanking} leftLabel="Domicile" rightLabel="Extérieur" valueSuffix="%" />
-            )}
-            <ChartInfo>
-              Moyenne, sur tous les matchs joués et saisis, des points de la joueuse rapportés à ceux de la meilleure
-              marqueuse de l'équipe ce jour-là (5 pts quand la meilleure en a 13 = 38 %) — à domicile à gauche, à
-              l'extérieur à droite, pour repérer si une joueuse est plus à l'aise chez elle ou en déplacement. 100 % =
-              meilleure marqueuse à chaque match ; les matchs où personne n'a marqué sont ignorés.
-            </ChartInfo>
-          </div>
-        </div>
-      </details>
-
-      <details open className="space-y-3">
-        <summary className="cursor-pointer text-sm font-semibold text-navy">Statistiques individuelles</summary>
-        <div className="mt-3">
-          <IndividualStatsSection
-            players={statsPlayers}
-            playedMatches={playedMatches}
-            statsRows={statsRows}
-            phases={phases}
-            selectedPlayerId={selectedPlayerId}
-            statsQueryBase={statsQueryBase}
-          />
-        </div>
-      </details>
+      <StatsDashboard data={dashboardData} defaultPlayerId={selectedPlayerId} />
     </div>
   );
 }
@@ -2157,6 +2075,7 @@ export default async function BasketPage({ searchParams }) {
   // joueuse dans "Statistiques individuelles" (elle-même en priorité).
   let statsPlayers = [];
   let statsRows = [];
+  let statsPeriodRows = [];
   if (tab === "stats" && selectedPsId) {
     const { data: playersData } = await supabase
       .from("basketball_players")
@@ -2173,6 +2092,11 @@ export default async function BasketPage({ searchParams }) {
         .select("*")
         .in("match_id", playedMatchIds);
       statsRows = statsData ?? [];
+      const { data: periodData } = await supabase
+        .from("basketball_match_period_stats")
+        .select("*")
+        .in("match_id", playedMatchIds);
+      statsPeriodRows = periodData ?? [];
     }
   }
   const selectedPlayerId =
@@ -2399,6 +2323,7 @@ export default async function BasketPage({ searchParams }) {
               selectedPhase={selectedPhase}
               statsPlayers={statsPlayers}
               statsRows={statsRows}
+              statsPeriodRows={statsPeriodRows}
               selectedPlayerId={selectedPlayerId}
               statsQueryBase={statsQueryBase}
               statsMatchFocus={statsMatchFocus}
