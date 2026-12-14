@@ -1565,3 +1565,107 @@ async function computeClassementCore(supabase, phaseId) {
     message: `Classement calculé (victoire ${rule.win}, nul ${rule.draw}, défaite ${rule.loss}) : ${ranked.length} équipes, ${played.length} matchs joués.`,
   };
 }
+
+// ---- PDF des statistiques d'un match (icône « Statistiques » du calendrier) ----
+// Relit la saisie TeamStats (stats_matches / stats_player_game_stats /
+// stats_player_period_stats, rattachées au match par l'ID FFBB de la rencontre)
+// et renvoie des données prêtes à dessiner par lib/statsPdf.js côté navigateur.
+// Lecture seule : rien n'est écrit en base.
+export async function getMatchStatsPdfData(matchId) {
+  const supabase = createClient();
+  const { data: match } = await supabase
+    .from("basketball_matches")
+    .select("id, ffbb_rencontre_id, us_is_team1, match_date")
+    .eq("id", matchId)
+    .maybeSingle();
+  if (!match?.ffbb_rencontre_id) throw new Error("Ce match n'a pas d'ID FFBB : aucune statistique à afficher.");
+
+  const { data: sm } = await supabase
+    .from("stats_matches")
+    .select("*")
+    .eq("ffbb_match_id", match.ffbb_rencontre_id)
+    .maybeSingle();
+  if (!sm) throw new Error("Aucune statistique enregistrée pour ce match.");
+
+  const [totalsRes, periodsRes, scoreRes] = await Promise.all([
+    supabase.from("stats_player_game_stats").select("*").eq("match_id", sm.id),
+    supabase.from("stats_player_period_stats").select("*").eq("match_id", sm.id),
+    supabase
+      .from("stats_match_events")
+      .select("period, action_type")
+      .eq("match_id", sm.id)
+      .like("action_type", "ETAT:SCORE_PERIODE:%"),
+  ]);
+  for (const r of [totalsRes, periodsRes, scoreRes]) if (r.error) throw new Error(r.error.message);
+  const totals = totalsRes.data ?? [];
+  const periods = periodsRes.data ?? [];
+  if (totals.length === 0 && periods.length === 0) throw new Error("La saisie de ce match est vide.");
+
+  const num = (v) => Number(v) || 0;
+  const toStats = (r) => ({
+    points: num(r.points),
+    pts2Made: num(r.pts2_made), pts2Att: num(r.pts2_att),
+    pts3Made: num(r.pts3_made), pts3Att: num(r.pts3_att),
+    ftMade: num(r.ft_made), ftAtt: num(r.ft_att),
+    rebOff: num(r.reb_off), rebDef: num(r.reb_def),
+    assists: num(r.assists), steals: num(r.steals), turnovers: num(r.turnovers),
+    blocks: num(r.blocks), blocksAgainst: num(r.blocks_against),
+    fouls: num(r.fouls), foulsDrawn: num(r.fouls_drawn),
+    secs: num(r.playing_time_seconds),
+  });
+  const sumStats = (list) => {
+    const acc = toStats({});
+    for (const s of list) for (const k of Object.keys(acc)) acc[k] += s[k];
+    return acc;
+  };
+
+  // Joueuses : un nom stocké « PRENOM (équipe d'origine) » signale une renfort.
+  const byId = new Map();
+  const ensure = (r) => {
+    if (!byId.has(r.player_id)) {
+      const m = /^(.*\S)\s+\(([^()]+)\)$/.exec(r.player_name || "");
+      byId.set(r.player_id, {
+        id: r.player_id,
+        number: r.player_number ?? 0,
+        name: m ? m[1] : r.player_name || "?",
+        from: m ? m[2] : undefined,
+        total: null,
+        periods: {},
+      });
+    }
+    return byId.get(r.player_id);
+  };
+  for (const r of totals) ensure(r).total = toStats(r);
+  for (const r of periods) ensure(r).periods[r.period] = toStats(r);
+  const players = [...byId.values()];
+  for (const p of players) {
+    if (!p.total) p.total = sumStats(Object.values(p.periods));
+  }
+
+  // Orientation : TeamStats stocke domicile/extérieur au sens strict ; dans
+  // Multisports l'équipe 1 est le domicile. « us_is_team1 » dit quel côté est le nôtre.
+  const weAreHome = typeof match.us_is_team1 === "boolean" ? match.us_is_team1 : true;
+  const scoreByPeriod = {};
+  for (const ev of scoreRes.data ?? []) {
+    const m = /^ETAT:SCORE_PERIODE:(\d+)-(\d+)$/.exec(ev.action_type ?? "");
+    if (!m) continue;
+    const home = Number(m[1]);
+    const away = Number(m[2]);
+    scoreByPeriod[ev.period] = weAreHome ? { us: home, them: away } : { us: away, them: home };
+  }
+
+  const { CLUB_FFBB_NAME } = await import("@/lib/ffbbClub");
+  return {
+    ours: weAreHome ? sm.team_home : sm.team_away,
+    theirs: weAreHome ? sm.team_away : sm.team_home,
+    weAreHome,
+    scoreUs: num(weAreHome ? sm.score_home : sm.score_away),
+    scoreThem: num(weAreHome ? sm.score_away : sm.score_home),
+    matchDate: String(sm.match_date || match.match_date || "").slice(0, 10),
+    periodCount: sm.period_count || 4,
+    matchType: String(sm.ffbb_match_id || "").startsWith("AMICAL-") ? "AMICAL" : "OFFICIEL",
+    clubName: CLUB_FFBB_NAME,
+    scoreByPeriod,
+    players,
+  };
+}

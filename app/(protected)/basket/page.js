@@ -7,6 +7,7 @@ import { CLUB_FFBB_NAME } from "@/lib/ffbbClub";
 import ComputeClassementButton from "@/components/ComputeClassementButton";
 import SeasonSelect from "@/components/SeasonSelect";
 import ConfirmSubmitButton from "@/components/ConfirmSubmitButton";
+import MatchStatsPdfButton from "@/components/MatchStatsPdfButton";
 import {
   RadarChart,
   StackedBarChart,
@@ -284,10 +285,11 @@ function MatchCard({ m, typeIcon, sheetBaseHref, clubLogos }) {
           <span className="font-display text-sm text-ink/30">–</span>
         </span>
       ) : (
+        <div className="flex shrink-0 flex-col items-center gap-1">
         <Link
           href={`${sheetBaseHref}&feuille=${m.id}`}
           scroll={false}
-          className="flex w-20 shrink-0 flex-col items-center rounded-lg px-1 py-0.5 hover:bg-sand"
+          className="flex w-20 flex-col items-center rounded-lg px-1 py-0.5 hover:bg-sand"
           title="Ouvrir la feuille de match"
         >
           {isPlayed ? (
@@ -310,6 +312,10 @@ function MatchCard({ m, typeIcon, sheetBaseHref, clubLogos }) {
             </span>
           )}
         </Link>
+        {/* Icône « Statistiques » : seulement si des statistiques ont été saisies dans
+            TeamStats pour ce match (m.has_stats, renseigné par la page). Ouvre le PDF. */}
+        {concernsUs && isPlayed && m.has_stats && <MatchStatsPdfButton matchId={m.id} />}
+        </div>
       )}
 
       {rightExempt ? (
@@ -2067,6 +2073,28 @@ export default async function BasketPage({ searchParams }) {
       .not("match_id", "is", null);
     const replayMatchIds = new Set((replayRows ?? []).map((r) => r.match_id));
     matches = matches.map((m) => ({ ...m, has_replay: replayMatchIds.has(m.id) }));
+
+    // Matchs dont les statistiques ont été saisies dans TeamStats (même base :
+    // stats_matches.ffbb_match_id = ffbb_rencontre_id, avec au moins une ligne joueuse).
+    // En cas d'erreur (table absente...), aucune icône : jamais d'échec de la page.
+    const ffbbIds = matches.map((m) => m.ffbb_rencontre_id).filter(Boolean);
+    let statsFfbbIds = new Set();
+    if (ffbbIds.length > 0) {
+      const { data: smRows } = await supabase
+        .from("stats_matches")
+        .select("id, ffbb_match_id")
+        .in("ffbb_match_id", ffbbIds);
+      const smIds = (smRows ?? []).map((r) => r.id);
+      if (smIds.length > 0) {
+        const { data: gsRows } = await supabase
+          .from("stats_player_game_stats")
+          .select("match_id")
+          .in("match_id", smIds);
+        const withRows = new Set((gsRows ?? []).map((r) => r.match_id));
+        statsFfbbIds = new Set((smRows ?? []).filter((r) => withRows.has(r.id)).map((r) => r.ffbb_match_id));
+      }
+    }
+    matches = matches.map((m) => ({ ...m, has_stats: !!m.ffbb_rencontre_id && statsFfbbIds.has(m.ffbb_rencontre_id) }));
 
     const { data: classementRows } = await supabase
       .from("basketball_classements")
