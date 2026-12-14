@@ -14,6 +14,17 @@ function pointsFrom(row) {
   return (row.twoMade ?? 0) * 2 + (row.threeMade ?? 0) * 3 + (row.ftMade ?? 0);
 }
 
+// Évaluation (comme TeamStats) = (pts + reb + passes + interceptions + contres + fautes subies)
+//                              - (tirs et LF manqués + balles perdues + fautes + contres subis).
+function evalFrom(d) {
+  const missed =
+    (d.twoAtt ?? 0) - (d.twoMade ?? 0) + ((d.threeAtt ?? 0) - (d.threeMade ?? 0)) + ((d.ftAtt ?? 0) - (d.ftMade ?? 0));
+  return (
+    pointsFrom(d) + (d.rebOff ?? 0) + (d.rebDef ?? 0) + (d.assists ?? 0) + (d.steals ?? 0) + (d.blocks ?? 0) + (d.foulsDrawn ?? 0) -
+    (missed + (d.turnovers ?? 0) + (d.fouls ?? 0) + (d.blocksAgainst ?? 0))
+  );
+}
+
 const inputCls = "w-10 rounded-lg border border-ink/15 px-1 py-1 text-center";
 
 // Une seule table pour la feuille de match : boutons TOUT / Q1 / Q2... au-dessus.
@@ -57,6 +68,10 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
       assists: sum("assists"),
       fouls: sum("fouls"),
       foulsDrawn: sum("foulsDrawn"),
+      steals: sum("steals"),
+      turnovers: sum("turnovers"),
+      blocks: sum("blocks"),
+      blocksAgainst: sum("blocksAgainst"),
     };
   }
 
@@ -93,7 +108,7 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[680px] text-xs">
+        <table className="w-full min-w-[860px] text-xs">
           <thead>
             <tr className="border-b border-ink/10 text-left text-[10px] uppercase tracking-wide text-ink/40">
               <th className="py-1 pr-2">#</th>
@@ -108,7 +123,12 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
               <th className="px-1.5 text-center">Passes</th>
               <th className="px-1.5 text-center">FT</th>
               <th className="px-1.5 text-center">FS</th>
+              <th className="px-1.5 text-center" title="Interceptions">Int</th>
+              <th className="px-1.5 text-center" title="Balles perdues">BP</th>
+              <th className="px-1.5 text-center" title="Contres">CT</th>
+              <th className="px-1.5 text-center" title="Contres subis">CTS</th>
               <th className="px-1.5 text-center">Pts</th>
+              <th className="px-1.5 text-center" title="Évaluation">Éval</th>
               <th className="px-1.5 text-center"></th>
             </tr>
           </thead>
@@ -136,6 +156,10 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
                         assists: totalRow?.assists ?? 0,
                         fouls: totalRow?.fouls ?? 0,
                         foulsDrawn: totalRow?.foulsDrawn ?? 0,
+                        steals: totalRow?.steals ?? 0,
+                        turnovers: totalRow?.turnovers ?? 0,
+                        blocks: totalRow?.blocks ?? 0,
+                        blocksAgainst: totalRow?.blocksAgainst ?? 0,
                       }
                   : {
                       playingTimeSeconds: periodRow?.playingTimeSeconds ?? 0,
@@ -150,8 +174,13 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
                       assists: periodRow?.assists ?? 0,
                       fouls: periodRow?.fouls ?? 0,
                       foulsDrawn: periodRow?.foulsDrawn ?? 0,
+                      steals: periodRow?.steals ?? 0,
+                      turnovers: periodRow?.turnovers ?? 0,
+                      blocks: periodRow?.blocks ?? 0,
+                      blocksAgainst: periodRow?.blocksAgainst ?? 0,
                     };
               const points = pointsFrom(display);
+              const evaluation = evalFrom(display);
               const startingChecked = tab === "TOUT" ? totalRow?.isStartingFive ?? false : periodRow?.isStarter ?? false;
 
               return (
@@ -233,7 +262,20 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
                       <td className="px-1.5">
                         <input type="number" min="0" name={`fouls_drawn_${p.id}`} defaultValue={display.foulsDrawn} className={`${inputCls} text-lagoon`} />
                       </td>
+                      <td className="px-1.5">
+                        <input type="number" min="0" name={`steals_${p.id}`} defaultValue={display.steals} className={inputCls} />
+                      </td>
+                      <td className="px-1.5">
+                        <input type="number" min="0" name={`turnovers_${p.id}`} defaultValue={display.turnovers} className={inputCls} />
+                      </td>
+                      <td className="px-1.5">
+                        <input type="number" min="0" name={`blocks_${p.id}`} defaultValue={display.blocks} className={inputCls} />
+                      </td>
+                      <td className="px-1.5">
+                        <input type="number" min="0" name={`blocks_against_${p.id}`} defaultValue={display.blocksAgainst} className={inputCls} />
+                      </td>
                       <td className="px-1.5 text-center font-display font-bold text-navy">{points}</td>
+                      <td className="px-1.5 text-center font-semibold text-emerald-700">{evaluation}</td>
                     </>
                   ) : (
                     <>
@@ -246,7 +288,12 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
                       <td className="px-1.5 text-center text-ink/70">{display.assists}</td>
                       <td className="px-1.5 text-center font-semibold text-cardinal">{display.fouls}</td>
                       <td className="px-1.5 text-center font-semibold text-lagoon">{display.foulsDrawn}</td>
+                      <td className="px-1.5 text-center text-ink/70">{display.steals}</td>
+                      <td className="px-1.5 text-center text-ink/70">{display.turnovers}</td>
+                      <td className="px-1.5 text-center text-ink/70">{display.blocks}</td>
+                      <td className="px-1.5 text-center text-ink/70">{display.blocksAgainst}</td>
                       <td className="px-1.5 text-center font-display font-bold text-navy">{points}</td>
+                      <td className="px-1.5 text-center font-semibold text-emerald-700">{evaluation}</td>
                       {/* TOUT calculé (import) : on republie la somme des périodes dans
                           le formulaire via des champs cachés, pour que
                           "Enregistrer les statistiques" garde basketball_match_stats
@@ -263,6 +310,10 @@ export default function MatchStatsTable({ players, totals, periodStats, periodCo
                       <input type="hidden" name={`assists_${p.id}`} value={display.assists} />
                       <input type="hidden" name={`fouls_${p.id}`} value={display.fouls} />
                       <input type="hidden" name={`fouls_drawn_${p.id}`} value={display.foulsDrawn} />
+                      <input type="hidden" name={`steals_${p.id}`} value={display.steals} />
+                      <input type="hidden" name={`turnovers_${p.id}`} value={display.turnovers} />
+                      <input type="hidden" name={`blocks_${p.id}`} value={display.blocks} />
+                      <input type="hidden" name={`blocks_against_${p.id}`} value={display.blocksAgainst} />
                       {!showStartingColumn && (
                         <input type="hidden" name={`starting_${p.id}`} value={startingChecked ? "on" : ""} />
                       )}

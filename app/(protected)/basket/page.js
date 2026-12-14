@@ -1826,6 +1826,10 @@ async function MatchSheetPage({ matchId, backHref }) {
                   assists: s?.assists ?? 0,
                   fouls: s?.fouls ?? 0,
                   foulsDrawn: s?.fouls_drawn ?? 0,
+                  steals: s?.steals ?? 0,
+                  turnovers: s?.turnovers ?? 0,
+                  blocks: s?.blocks ?? 0,
+                  blocksAgainst: s?.blocks_against ?? 0,
                 };
               })}
               periodStats={(periodStatsRows ?? []).map((r) => ({
@@ -1842,6 +1846,10 @@ async function MatchSheetPage({ matchId, backHref }) {
                 assists: r.assists ?? 0,
                 fouls: r.fouls ?? 0,
                 foulsDrawn: r.fouls_drawn ?? 0,
+                steals: r.steals ?? 0,
+                turnovers: r.turnovers ?? 0,
+                blocks: r.blocks ?? 0,
+                blocksAgainst: r.blocks_against ?? 0,
                 playingTimeSeconds: r.playing_time_seconds ?? 0,
               }))}
             />

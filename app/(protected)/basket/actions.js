@@ -317,6 +317,10 @@ export async function saveMatchStats(formData) {
       assists: numberOr0(formData.get(`assists_${playerId}`)),
       fouls: numberOr0(formData.get(`fouls_${playerId}`)),
       fouls_drawn: numberOr0(formData.get(`fouls_drawn_${playerId}`)),
+      steals: numberOr0(formData.get(`steals_${playerId}`)),
+      turnovers: numberOr0(formData.get(`turnovers_${playerId}`)),
+      blocks: numberOr0(formData.get(`blocks_${playerId}`)),
+      blocks_against: numberOr0(formData.get(`blocks_against_${playerId}`)),
       points:
         numberOr0(formData.get(`two_made_${playerId}`)) * 2 +
         numberOr0(formData.get(`three_made_${playerId}`)) * 3 +
@@ -350,6 +354,10 @@ export async function saveMatchStats(formData) {
         assists: 0,
         fouls: 0,
         fouls_drawn: 0,
+        steals: 0,
+        turnovers: 0,
+        blocks: 0,
+        blocks_against: 0,
       };
       cur.playing_time_seconds += r.playing_time_seconds ?? 0;
       cur.ft_made += r.ft_made ?? 0;
@@ -363,6 +371,10 @@ export async function saveMatchStats(formData) {
       cur.assists += r.assists ?? 0;
       cur.fouls += r.fouls ?? 0;
       cur.fouls_drawn += r.fouls_drawn ?? 0;
+      cur.steals += r.steals ?? 0;
+      cur.turnovers += r.turnovers ?? 0;
+      cur.blocks += r.blocks ?? 0;
+      cur.blocks_against += r.blocks_against ?? 0;
       totalsByPlayer.set(r.player_id, cur);
     }
     const { secondsToMinutes } = await import("@/lib/teamstats");
@@ -381,6 +393,10 @@ export async function saveMatchStats(formData) {
       assists: t.assists,
       fouls: t.fouls,
       fouls_drawn: t.fouls_drawn,
+      steals: t.steals,
+      turnovers: t.turnovers,
+      blocks: t.blocks,
+      blocks_against: t.blocks_against,
       updated_at: new Date().toISOString(),
     }));
     if (totalRows.length > 0) {
@@ -402,6 +418,10 @@ export async function saveMatchStats(formData) {
     jersey_number_match: numberOrNull(formData.get(`jersey_match_${playerId}`)),
     fouls: numberOr0(formData.get(`fouls_${playerId}`)),
     fouls_drawn: numberOr0(formData.get(`fouls_drawn_${playerId}`)),
+    steals: numberOr0(formData.get(`steals_${playerId}`)),
+    turnovers: numberOr0(formData.get(`turnovers_${playerId}`)),
+    blocks: numberOr0(formData.get(`blocks_${playerId}`)),
+    blocks_against: numberOr0(formData.get(`blocks_against_${playerId}`)),
     ft_made: numberOr0(formData.get(`ft_made_${playerId}`)),
     ft_att: numberOr0(formData.get(`ft_att_${playerId}`)),
     two_made: numberOr0(formData.get(`two_made_${playerId}`)),
@@ -1284,6 +1304,10 @@ export async function importMatchStatsFromTeamStats(matchId) {
         jersey_number_match: row.player_number ?? null,
         fouls: row.fouls ?? 0,
         fouls_drawn: row.fouls_drawn ?? 0,
+        steals: row.steals ?? 0,
+        turnovers: row.turnovers ?? 0,
+        blocks: row.blocks ?? 0,
+        blocks_against: row.blocks_against ?? 0,
         ft_made: row.ft_made ?? 0,
         ft_att: row.ft_att ?? 0,
         two_made: row.pts2_made ?? 0,
@@ -1322,6 +1346,10 @@ export async function importMatchStatsFromTeamStats(matchId) {
       assists: row.assists ?? 0,
       fouls: row.fouls ?? 0,
       fouls_drawn: row.fouls_drawn ?? 0,
+      steals: row.steals ?? 0,
+      turnovers: row.turnovers ?? 0,
+      blocks: row.blocks ?? 0,
+      blocks_against: row.blocks_against ?? 0,
     }));
   if (periodStatsRows.length > 0) {
     const { error: periodErr } = await supabase.from("basketball_match_period_stats").insert(periodStatsRows);
