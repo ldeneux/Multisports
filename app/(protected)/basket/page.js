@@ -1231,6 +1231,7 @@ function StatsTab({
   statsPlayers,
   statsRows,
   statsPeriodRows,
+  statsClassements,
   selectedPlayerId,
   statsQueryBase,
   statsMatchFocus,
@@ -1242,6 +1243,8 @@ function StatsTab({
     players: statsPlayers,
     statsRows,
     periodRows: statsPeriodRows,
+    phases,
+    classements: statsClassements,
   });
 
   return (
@@ -1320,7 +1323,7 @@ function StatsTab({
         )
       )}
 
-      <StatsDashboard data={dashboardData} defaultPlayerId={selectedPlayerId} />
+      <StatsDashboard data={dashboardData} defaultPlayerId={selectedPlayerId} seasonLabel={selectedSeason} />
     </div>
   );
 }
@@ -2044,6 +2047,16 @@ export default async function BasketPage({ searchParams }) {
       .order("match_date", { ascending: true });
     seasonMatches = seasonMatchRows ?? [];
   }
+  // Classements de toutes les phases de la saison : sert à situer chaque adversaire
+  // (rang dans sa poule) dans l'onglet Statistiques. Erreur ou table vide : pas de niveau, rien ne casse.
+  let seasonClassements = [];
+  if (tab === "stats" && allPhaseIds.length > 0) {
+    const { data: clRows } = await supabase
+      .from("basketball_classements")
+      .select("phase_id, engagement_id, position")
+      .in("phase_id", allPhaseIds);
+    seasonClassements = clRows ?? [];
+  }
   const rawStatsPhase = searchParams?.stats_phase;
   const statsPhaseParam =
     rawStatsPhase == null ? [] : Array.isArray(rawStatsPhase) ? rawStatsPhase : [rawStatsPhase];
@@ -2324,6 +2337,7 @@ export default async function BasketPage({ searchParams }) {
               statsPlayers={statsPlayers}
               statsRows={statsRows}
               statsPeriodRows={statsPeriodRows}
+              statsClassements={seasonClassements}
               selectedPlayerId={selectedPlayerId}
               statsQueryBase={statsQueryBase}
               statsMatchFocus={statsMatchFocus}

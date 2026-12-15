@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { evalOf, sumOf } from "@/lib/statsDashboard";
+import { evalOf, sumOf, withOpponentLevels } from "@/lib/statsDashboard";
 
 // Tableau de bord « Statistiques » : onglets Équipe / Individuel / Classement.
 // Tout est calculé ici à partir d'un petit JSON (voir lib/statsDashboard.js) ;
@@ -212,11 +212,16 @@ function insight(pts, xd, yd, isDiff) {
 }
 
 // ------------------------------------------------------------------ ÉQUIPE
+const CAT_LABELS = [["up", "Adversaire plus fort"], ["even", "Niveau proche"], ["down", "Adversaire plus faible"]];
+const CAT_SHORT = { up: "plus fort", even: "niveau proche", down: "plus faible" };
+const CAT_STYLE = { up: "bg-amber-100 text-amber-800", even: "bg-sand text-ink/60", down: "bg-blue-50 text-blue-600" };
+const LEVEL_BAND_TXT = 15;
 function TeamTab({ data, teamMatches }) {
   const [cx, setCx] = useState(0);
   const played = data.matches;
   const withStats = teamMatches.filter((m) => m.has);
 
+  const withLv = played.filter((m) => m.cat);
   const wins = played.filter((m) => m.us > m.them).length;
   const losses = played.filter((m) => m.us < m.them).length;
 
@@ -224,10 +229,11 @@ function TeamTab({ data, teamMatches }) {
     { label: "Balles perdues → écart final", x: (m) => m.t.to, y: (m) => m.us - m.them, xl: "balles perdues", yl: "écart final", xd: "de balles perdues", yd: "écart", diff: true },
     { label: "Interceptions → écart final", x: (m) => m.t.st, y: (m) => m.us - m.them, xl: "interceptions", yl: "écart final", xd: "d’interceptions", yd: "écart", diff: true },
     { label: "Rebonds défensifs → points encaissés", x: (m) => m.t.rd, y: (m) => m.them, xl: "rebonds défensifs", yl: "points encaissés", xd: "de rebonds défensifs", yd: "points encaissés", diff: false },
+    { label: "Niveau de l’adversaire → écart final", x: (m) => m.gap, y: (m) => m.us - m.them, xl: "niveau adverse (+ = plus fort que nous)", yl: "écart final", xd: "de niveau adverse", yd: "écart", diff: true },
     { label: "Rebonds offensifs → points marqués", x: (m) => m.t.ro, y: (m) => m.us, xl: "rebonds offensifs", yl: "points marqués", xd: "de rebonds offensifs", yd: "points marqués", diff: false },
   ];
   const cr = CROSS[cx];
-  const crPts = withStats.map((m) => ({ x: cr.x(m), y: cr.y(m), label: m.short }));
+  const crPts = withStats.map((m) => ({ x: cr.x(m), y: cr.y(m), label: m.short })).filter((p) => p.x != null);
 
   // Attaque / défense par quart-temps
   const nq = Math.max(0, ...played.map((m) => m.q.length));
@@ -270,11 +276,44 @@ function TeamTab({ data, teamMatches }) {
         <select value={cx} onChange={(e) => setCx(+e.target.value)} className={selectCls} aria-label="Croisement">
           {CROSS.map((c, i) => <option key={c.label} value={i}>{c.label}</option>)}
         </select>
-        {withStats.length < 2 ? <Empty>Pas encore assez de matchs avec statistiques.</Empty> : (
+        {crPts.length < 2 ? <Empty>Pas encore assez de matchs avec ces données.</Empty> : (
           <>
             <Scatter pts={crPts} xl={cr.xl} yl={cr.yl} />
             <p className="text-sm text-navy">{insight(crPts, cr.xd, cr.yd, cr.diff)}</p>
             <p className="mt-1 text-[11px] text-ink/40">Sur un petit nombre de matchs, c’est une piste de travail, pas une règle.</p>
+          </>
+        )}
+      </Card>
+
+      <Card className="sm:col-span-2" title="Niveau des adversaires" sub="Niveau de la compétition + rang dans la poule : un milieu de division 1 compte plus qu’un haut de division 2">
+        {withLv.length === 0 ? (
+          <Empty>Niveau indisponible : il faut le classement de la poule (synchro FFBB) et un nom de compétition avec sa division.</Empty>
+        ) : (
+          <>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {CAT_LABELS.map(([k, label]) => {
+                const ms = withLv.filter((m) => m.cat === k);
+                const w = ms.filter((m) => m.us > m.them).length, l = ms.filter((m) => m.us < m.them).length;
+                return (
+                  <div key={k} className="rounded-lg bg-sand p-3">
+                    <p className="text-xs text-ink/50">{label}</p>
+                    <p className="font-display text-lg text-navy">{ms.length ? `${w}V – ${l}D` : "–"}</p>
+                    <p className="text-xs text-ink/50">{ms.length ? `écart moyen ${signed(mean(ms.map((m) => m.us - m.them)))} · ${ms.length} match${ms.length > 1 ? "s" : ""}` : "aucun match"}</p>
+                  </div>
+                );
+              })}
+            </div>
+            <ul className="mt-3 space-y-1.5 text-sm">
+              {withLv.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="w-24 shrink-0 font-semibold text-navy">{m.label}</span>
+                  <span className="text-ink/60">{m.lv.label} · {m.lv.rank === 1 ? "1er" : `${m.lv.rank}ᵉ`}/{m.lv.size}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${CAT_STYLE[m.cat]}`}>{CAT_SHORT[m.cat]}</span>
+                  <span className="ml-auto font-semibold text-navy">{m.us}-{m.them}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-ink/40">Rang au dernier classement synchronisé. « Plus fort / plus faible » : écart de plus de {LEVEL_BAND_TXT} points d’échelle avec notre propre niveau moyen.</p>
           </>
         )}
       </Card>
@@ -359,7 +398,8 @@ function playerAgg(rows) {
   return { t, per20: (k) => (t.sec > 0 ? (k === "reb" ? rebs(t) : t[k]) / t.sec * 1200 : 0) };
 }
 
-function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId }) {
+function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId, seasonLabel }) {
+  const [pdfBusy, setPdfBusy] = useState(false);
   const eligible = data.players.filter((p) => (rowsByPlayer.get(p.id) ?? []).length > 0);
   const [pid, setPid] = useState(eligible.some((p) => p.id === defaultPlayerId) ? defaultPlayerId : eligible[0]?.id ?? "");
   if (eligible.length === 0) return <Empty>Pas encore de statistiques par joueuse.</Empty>;
@@ -412,14 +452,68 @@ function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId }) {
     { label: "Points par match", cur: avgOf((s) => s.pts), goal: Math.round(avgOf((s) => s.pts)) + 1, cap: false },
   ];
 
+  // Selon le niveau de l'adversaire (plus fort / proche / plus faible que nous)
+  const byCat = CAT_LABELS.map(([k, label]) => ({ k, label, rs: rows.filter((r) => matchById.get(r.m)?.cat === k) })).filter((x) => x.rs.length > 0);
+  const catStats = byCat.map(({ label, rs }) => {
+    const t = sumOf(rs.map((r) => r.t));
+    return { label, n: rs.length, ev: t.sec > 0 ? (evalOf(t) / t.sec) * 1200 : 0, pts: t.pts / rs.length, reb: rebs(t) / rs.length, to: t.to / rs.length };
+  });
+
+  // Fiche joueuse : un PDF d'une page, construit à la demande (jsPDF chargé à ce moment-là).
+  async function exportSheet() {
+    setPdfBusy(true);
+    try {
+      const entries = eligible.map((p) => ({ p, rows: (rowsByPlayer.get(p.id) ?? []).filter((r) => r.t.sec > 0) })).filter((e) => e.rows.length > 0);
+      const avgVal = (e, k) => {
+        const g = CATS.find((c) => c[0] === k)[2];
+        return g(sumOf(e.rows.map((r) => r.t))) / e.rows.length;
+      };
+      const mine = (computeAtouts(entries, avgVal).get(pid) ?? []).sort((a, b) => b.top - a.top);
+      const { buildPlayerSheetPdf } = await import("@/lib/playerSheetPdf");
+      const { blob, fileName } = await buildPlayerSheetPdf({
+        name: eligible.find((p) => p.id === pid)?.name ?? "",
+        season: seasonLabel,
+        games: rows.length,
+        secTotal: me.t.sec,
+        avg: { pts: avgOf((s) => s.pts), reb: avgOf(rebs), as: avgOf((s) => s.as), st: avgOf((s) => s.st), bl: avgOf((s) => s.bl), to: avgOf((s) => s.to), ev20: evAvg, ft: `${me.t.fm}/${me.t.fa}` },
+        atouts: mine.map((a) => ({ label: ATOUTS[a.k], top: a.top })),
+        forts: forts.map((x) => x.label),
+        axes: axes.map((x) => x.label),
+        matches: rows.map((r, i) => {
+          const m = matchById.get(r.m);
+          return { label: m?.label ?? "", result: m ? `${m.us > m.them ? "V" : m.us < m.them ? "D" : "N"} ${m.us}-${m.them}` : "", level: m?.lv ? `${m.lv.label} · ${m.lv.rank}/${m.lv.size}` : "", min: Math.round(r.t.sec / 60), pts: r.t.pts, reb: rebs(r.t), as: r.t.as, st: r.t.st, to: r.t.to, ev20: evals[i] };
+        }),
+        records: RECORDS.map(([name, get]) => { const b = best(get); return b && get(b.t) > 0 ? { name, value: get(b.t), match: lab(b) } : null; }).filter(Boolean),
+        goals: GOALS.map((g) => ({ label: g.label, cur: g.cur, goal: g.goal, cap: g.cap, ok: g.cap ? g.cur <= g.goal : g.cur >= g.goal })),
+        byCat: catStats,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <div className="flex items-center gap-2 sm:col-span-2">
+      <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
         <label htmlFor="stats-player" className="text-sm font-semibold text-navy">Joueuse</label>
         <select id="stats-player" value={pid} onChange={(e) => setPid(e.target.value)} className={selectCls}>
           {eligible.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <span className="text-xs text-ink/50">{rows.length} match{rows.length > 1 ? "s" : ""} · {mmss(me.t.sec)} de jeu</span>
+        <button
+          type="button"
+          disabled={pdfBusy || rows.length === 0}
+          onClick={exportSheet}
+          className="ml-auto rounded-full bg-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy/90 disabled:opacity-50"
+        >
+          {pdfBusy ? "Génération…" : "Fiche joueuse (PDF)"}
+        </button>
       </div>
 
       <Card className="sm:col-span-2" title="Points forts et à travailler" sub="Par rapport à la moyenne de l’équipe, à temps de jeu égal (par 20 min)">
@@ -505,6 +599,24 @@ function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId }) {
         )}
       </Card>
 
+      {catStats.length > 0 && (
+        <Card className="sm:col-span-2" title="Selon le niveau de l’adversaire" sub="Ses moyennes face aux équipes plus fortes, de niveau proche ou plus faibles">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-ink/50"><th className="py-1 font-semibold">Adversaire</th><th className="font-semibold">Matchs</th><th className="font-semibold">Éval/20</th><th className="font-semibold">Pts</th><th className="font-semibold">Reb</th><th className="font-semibold">BP</th></tr>
+            </thead>
+            <tbody>
+              {catStats.map((c) => (
+                <tr key={c.label} className="border-t border-ink/5">
+                  <td className="py-1.5">{c.label}</td><td>{c.n}</td>
+                  <td className="font-semibold text-navy">{f1(c.ev)}</td><td>{f1(c.pts)}</td><td>{f1(c.reb)}</td><td>{f1(c.to)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
       <Card className="sm:col-span-2" title="Pistes d’objectifs" sub="Calculées à partir de sa propre moyenne, à fixer avec la coach">
         {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : GOALS.map((g) => {
           const ok = g.cap ? g.cur <= g.goal : g.cur >= g.goal;
@@ -531,6 +643,28 @@ const CATS = [
 ];
 const ATOUTS = { pts: "Points", reb: "Rebonds", as: "Passes", st: "Interceptions", bl: "Contres", ft: "Lancers francs", gain: "Ballons gagnés" };
 
+// Atouts : meilleure (★) ou 2ᵉ de l'équipe sur un critère positif. Seules les
+// joueuses avec au moins 10 minutes de jeu au total en ont, sinon un seul
+// rebond en 2 minutes suffirait à décrocher une étoile.
+function computeAtouts(entries, valueOf) {
+  const atouts = new Map();
+  const credible = entries.filter((e) => e.rows.reduce((s, r) => s + r.t.sec, 0) >= 600);
+  Object.keys(ATOUTS).forEach((k) => {
+    const vals = credible.map((e) => valueOf(e, k)).filter((v) => v > 0).sort((a, b) => b - a);
+    if (!vals.length) return;
+    const second = vals[1] ?? vals[0];
+    credible.forEach((e) => {
+      const v = valueOf(e, k);
+      if (v > 0 && v >= second) {
+        const list = atouts.get(e.p.id) ?? [];
+        list.push({ k, top: v === vals[0] });
+        atouts.set(e.p.id, list);
+      }
+    });
+  });
+  return atouts;
+}
+
 function RankingTab({ data, rowsByPlayer, lastMatchId }) {
   const [cat, setCat] = useState("pts");
   const [mode, setMode] = useState("avg");
@@ -553,24 +687,7 @@ function RankingTab({ data, rowsByPlayer, lastMatchId }) {
   const ranked = entries.map((e) => ({ e, v: valueOf(e, cat) })).sort((a, b) => b.v - a.v);
   const mx = Math.max(...ranked.map((r) => r.v), 0) || 1;
 
-  // Atouts : meilleure (★) ou 2ᵉ de l'équipe sur un critère positif
-  const atouts = new Map();
-  // Seules les joueuses avec au moins 10 minutes de jeu au total ont des atouts :
-  // sinon un seul rebond en 2 minutes suffirait à décrocher une étoile.
-  const credible = entries.filter((e) => e.rows.reduce((s, r) => s + r.t.sec, 0) >= 600);
-  Object.keys(ATOUTS).forEach((k) => {
-    const vals = credible.map((e) => valueOf(e, k)).filter((v) => v > 0).sort((a, b) => b - a);
-    if (!vals.length) return;
-    const second = vals[1] ?? vals[0];
-    credible.forEach((e) => {
-      const v = valueOf(e, k);
-      if (v > 0 && v >= second) {
-        const list = atouts.get(e.p.id) ?? [];
-        list.push({ k, top: v === vals[0] });
-        atouts.set(e.p.id, list);
-      }
-    });
-  });
+  const atouts = computeAtouts(entries, valueOf);
 
   const lastTrend = (e) => {
     if (mode !== "last" || e.rows.length < 2) return null;
@@ -629,10 +746,11 @@ function RankingTab({ data, rowsByPlayer, lastMatchId }) {
 }
 
 // -------------------------------------------------------------------- RACINE
-export default function StatsDashboard({ data, defaultPlayerId }) {
+export default function StatsDashboard({ data: rawData, defaultPlayerId, seasonLabel }) {
   const [tab, setTab] = useState("equipe");
 
-  const { teamMatches, rowsByPlayer, matchById, lastMatchId, missingNew } = useMemo(() => {
+  const { data, teamMatches, rowsByPlayer, matchById, lastMatchId, missingNew } = useMemo(() => {
+    const data = { ...rawData, matches: withOpponentLevels(rawData.matches) };
     const matchById = new Map(data.matches.map((m) => [m.id, m]));
     const rowsByPlayer = new Map();
     for (const r of data.rows) {
@@ -650,15 +768,16 @@ export default function StatsDashboard({ data, defaultPlayerId }) {
     const withStats = teamMatches.filter((m) => m.has);
     const all = sumOf(data.rows.map((r) => r.t));
     return {
+      data,
       teamMatches,
       rowsByPlayer,
       matchById,
       lastMatchId: withStats[withStats.length - 1]?.id ?? null,
       missingNew: data.rows.length > 0 && all.st + all.to + all.bl + all.ba === 0,
     };
-  }, [data]);
+  }, [rawData]);
 
-  if (data.rows.length === 0) {
+  if (rawData.rows.length === 0) {
     return (
       <div className="rounded-card bg-white p-6 text-center text-sm text-ink/50 shadow-sm">
         Pas encore de statistiques par joueuse. Elles se chargent depuis la feuille de match (« Charger depuis TeamStats »).
@@ -676,7 +795,7 @@ export default function StatsDashboard({ data, defaultPlayerId }) {
         </p>
       )}
       {tab === "equipe" && <TeamTab data={data} teamMatches={teamMatches} />}
-      {tab === "indiv" && <IndividualTab data={data} rowsByPlayer={rowsByPlayer} matchById={matchById} defaultPlayerId={defaultPlayerId} />}
+      {tab === "indiv" && <IndividualTab data={data} rowsByPlayer={rowsByPlayer} matchById={matchById} defaultPlayerId={defaultPlayerId} seasonLabel={seasonLabel} />}
       {tab === "classement" && <RankingTab data={data} rowsByPlayer={rowsByPlayer} lastMatchId={lastMatchId} />}
     </div>
   );
