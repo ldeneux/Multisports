@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { StackedBars, Lines, Donut, Radar } from "@/components/StatsCharts";
 import { evalOf, sumOf, withOpponentLevels } from "@/lib/statsDashboard";
 
 // Tableau de bord « Statistiques » : onglets Équipe / Individuel / Classement.
@@ -272,6 +273,25 @@ function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
     ["Réussite aux tirs (%)", (m) => pct(m.t.p2m + m.t.p3m, m.t.p2a + m.t.p3a) ?? 0, (v) => `${Math.round(v)} %`],
   ];
 
+  // Profil collectif victoires vs défaites (radar, axes normalisés sur le max des deux)
+  const RADAR = [
+    ["Points", (m) => m.t.pts], ["Rebonds", (m) => rebs(m.t)], ["Passes", (m) => m.t.as],
+    ["Intercept.", (m) => m.t.st], ["Fautes subies", (m) => m.t.fd], ["Tir %", (m) => pct(m.t.p2m + m.t.p3m, m.t.p2a + m.t.p3a) ?? 0],
+  ];
+  const radarW = RADAR.map(([, g]) => mean(winM.map(g))), radarL = RADAR.map(([, g]) => mean(lossM.map(g)));
+  const radarMax = RADAR.map((_, i) => Math.max(radarW[i], radarL[i], 1));
+
+  // Match après match (cartes 2, 4, 6, 7, 9 de la maquette)
+  const mLabels = withStats.map((m) => m.short);
+  const perMatch = {
+    labels: mLabels,
+    p2: withStats.map((m) => m.t.p2m * 2), p3: withStats.map((m) => m.t.p3m * 3), lf: withStats.map((m) => m.t.fm),
+    rd: withStats.map((m) => m.t.rd), ro: withStats.map((m) => m.t.ro),
+    st: withStats.map((m) => m.t.st), bl: withStats.map((m) => m.t.bl),
+    fd: withStats.map((m) => m.t.fd), f: withStats.map((m) => m.t.f),
+    ev: withStats.map((m) => evalOf(m.t)),
+  };
+
   // Fautes → lancers francs (saison)
   const tot = sumOf(withStats.map((m) => m.t));
 
@@ -311,6 +331,8 @@ function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
           : null,
         fouls: withStats.length ? { fd: tot.fd, fa: tot.fa, fm: tot.fm, pct: pct(tot.fm, tot.fa) ?? 0 } : null,
         reliability: withStats.map((m) => ({ label: `${m.short} ${m.opp}`, issues: issuesOf(m) })),
+        perMatch,
+        radar: winM.length && lossM.length ? { axes: RADAR.map((r) => r[0]), w: radarW.map((v, i) => v / radarMax[i]), l: radarL.map((v, i) => v / radarMax[i]) } : null,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -377,15 +399,27 @@ function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
               })}
             </div>
             <ul className="mt-3 divide-y divide-ink/5 text-sm">
-              {withLv.map((m) => (
-                <li key={m.id} className="flex items-center gap-2 py-1.5">
-                  <span className="w-10 shrink-0 text-xs font-semibold text-navy">{m.short}</span>
-                  <span className="min-w-0 flex-1 truncate" title={m.opp}>{m.opp}</span>
-                  <span className="hidden shrink-0 text-xs text-ink/50 sm:inline">{m.lv.label} · {m.lv.rank === 1 ? "1er" : `${m.lv.rank}ᵉ`}/{m.lv.size}</span>
-                  <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${CAT_STYLE[m.cat]}`}>{CAT_SHORT[m.cat]}</span>
-                  <span className="w-14 shrink-0 text-right font-semibold text-navy">{m.us}-{m.them}</span>
-                </li>
-              ))}
+              {withLv.map((m) => {
+                // Même code couleur que les cartes de match : seul NOTRE score est coloré
+                // (victoire bleu, défaite rouge, nul vert), domicile à gauche.
+                const ours = m.us > m.them ? "text-lagoon" : m.us < m.them ? "text-cardinal" : "text-emerald-600";
+                const left = m.home ? <span className={ours}>{m.us}</span> : <span>{m.them}</span>;
+                const right = m.home ? <span>{m.them}</span> : <span className={ours}>{m.us}</span>;
+                return (
+                  <li key={m.id} className="flex items-center gap-2.5 py-2">
+                    <span className="w-10 shrink-0 text-xs font-semibold text-ink/50">{m.short}</span>
+                    <span className="w-11 shrink-0 rounded-md bg-sand px-1 py-0.5 text-center text-xs font-bold text-navy" title="Rang dans la poule">
+                      {m.lv.rank === 1 ? "1er" : `${m.lv.rank}ᵉ`}<span className="font-normal text-ink/40">/{m.lv.size}</span>
+                    </span>
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <p className="truncate font-medium text-navy" title={m.opp}>{m.opp}</p>
+                      <p className="truncate text-[11px] text-ink/45">{m.lv.label}</p>
+                    </div>
+                    <span className={`hidden shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold sm:inline ${CAT_STYLE[m.cat]}`}>{CAT_SHORT[m.cat]}</span>
+                    <span className="w-16 shrink-0 whitespace-nowrap text-right font-display text-base font-bold text-navy">{left} - {right}</span>
+                  </li>
+                );
+              })}
             </ul>
             <p className="mt-2 text-[11px] text-ink/40">Rang au dernier classement synchronisé. « Plus fort / plus faible » : écart de plus de {LEVEL_BAND_TXT} points d’échelle avec notre propre niveau moyen.</p>
           </>
@@ -401,6 +435,36 @@ function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
       <Card title="Ballons gagnés et perdus" sub="Interceptions + rebonds offensifs, contre balles perdues">
         {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
           <GroupedBars a={withStats.map((m) => m.t.st + m.t.ro)} b={withStats.map((m) => m.t.to)} labels={withStats.map((m) => m.short)} la="Gagnés" lb="Perdus" />
+        )}
+      </Card>
+
+      <Card title="Origine des points" sub="Points marqués à 2, à 3 et aux lancers francs, match par match">
+        {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
+          <StackedBars labels={mLabels} series={[{ name: "2 points", color: C.blue, vals: perMatch.p2 }, { name: "3 points", color: "#7C3AED", vals: perMatch.p3 }, { name: "Lancers francs", color: C.amber, vals: perMatch.lf }]} />
+        )}
+      </Card>
+
+      <Card title="Domination au rebond" sub="Rebonds défensifs et offensifs, match par match">
+        {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
+          <StackedBars labels={mLabels} series={[{ name: "Défensifs", color: "#0F766E", vals: perMatch.rd }, { name: "Offensifs", color: "#2DD4BF", vals: perMatch.ro }]} />
+        )}
+      </Card>
+
+      <Card title="Pression défensive" sub="Interceptions et contres, match par match">
+        {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
+          <Lines labels={mLabels} series={[{ name: "Interceptions", color: "#7C3AED", vals: perMatch.st }, { name: "Contres", color: C.blue, vals: perMatch.bl }]} />
+        )}
+      </Card>
+
+      <Card title="Agressivité et discipline" sub="Fautes subies (on provoque) et fautes commises">
+        {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
+          <GroupedBars a={perMatch.fd} b={perMatch.f} labels={mLabels} la="Subies" lb="Commises" ca={C.blue} cb={C.amber} />
+        )}
+      </Card>
+
+      <Card title="Évaluation collective" sub="Somme des évaluations des joueuses, match par match">
+        {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
+          <VBars vals={perMatch.ev} labels={mLabels} color={(v) => (v >= 0 ? C.teal : C.blue)} label="Évaluation collective" />
         )}
       </Card>
 
@@ -421,11 +485,20 @@ function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
         )}
       </Card>
 
-      <Card title="Ce qui change quand on gagne" sub="Moyennes en victoire et en défaite">
+      <Card className="sm:col-span-2" title="Profil collectif : victoires vs défaites" sub="Ce qui change quand on gagne (moyennes par match)">
         {winM.length === 0 || lossM.length === 0 ? (
           <Empty>Il faut au moins une victoire et une défaite avec statistiques.</Empty>
         ) : (
-          <Dumbbell rows={IND.map(([label, get, fmt]) => ({ label, w: mean(winM.map(get)), l: mean(lossM.map(get)), fmt }))} />
+          <div className="grid items-start gap-4 sm:grid-cols-2">
+            <Radar
+              axes={RADAR.map((r) => r[0])}
+              series={[
+                { name: "Victoires", color: C.teal, vals: radarW.map((v, i) => v / radarMax[i]) },
+                { name: "Défaites", color: C.amber, vals: radarL.map((v, i) => v / radarMax[i]) },
+              ]}
+            />
+            <Dumbbell rows={IND.map(([label, get, fmt]) => ({ label, w: mean(winM.map(get)), l: mean(lossM.map(get)), fmt }))} />
+          </div>
         )}
       </Card>
 
@@ -472,6 +545,7 @@ function playerAgg(rows) {
 
 function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId, seasonLabel }) {
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [evMode, setEvMode] = useState("match");
   const eligible = data.players.filter((p) => (rowsByPlayer.get(p.id) ?? []).length > 0);
   const [pid, setPid] = useState(eligible.some((p) => p.id === defaultPlayerId) ? defaultPlayerId : eligible[0]?.id ?? "");
   if (eligible.length === 0) return <Empty>Pas encore de statistiques par joueuse.</Empty>;
@@ -493,6 +567,17 @@ function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId, seasonL
 
   const evals = rows.map((r) => (evalOf(r.t) / r.t.sec) * 1200);
   const evAvg = me.t.sec > 0 ? (evalOf(me.t) / me.t.sec) * 1200 : 0;
+  const evMatch = rows.map((r) => evalOf(r.t));
+
+  // Match après match (cartes 4, 5, 6, 8, 9 de la maquette) : sert à l'écran et au PDF
+  const per = {
+    labels: rows.map(lab),
+    rd: rows.map((r) => r.t.rd), ro: rows.map((r) => r.t.ro),
+    tir: rows.map((r) => pct(r.t.p2m + r.t.p3m, r.t.p2a + r.t.p3a)), lf: rows.map((r) => pct(r.t.fm, r.t.fa)),
+    st: rows.map((r) => r.t.st), bl: rows.map((r) => r.t.bl),
+    fd: rows.map((r) => r.t.fd), f: rows.map((r) => r.t.f),
+    ev: evMatch, ev20: evals,
+  };
 
   // Balles perdues par quart-temps (cumul de la saison)
   const periods = [...new Set(rows.flatMap((r) => Object.keys(r.q ?? {}).map(Number)))].sort((a, b) => a - b);
@@ -558,6 +643,8 @@ function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId, seasonL
         records: RECORDS.map(([name, get]) => { const b = best(get); return b && get(b.t) > 0 ? { name, value: get(b.t), match: lab(b) } : null; }).filter(Boolean),
         goals: GOALS.map((g) => ({ label: g.label, cur: g.cur, goal: g.goal, cap: g.cap, ok: g.cap ? g.cur <= g.goal : g.cur >= g.goal })),
         byCat: catStats,
+        perMatch: per,
+        shots: { p2a: me.t.p2a, p3a: me.t.p3a, fa: me.t.fa },
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -607,15 +694,52 @@ function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId, seasonL
         )}
       </Card>
 
-      <Card title="Évaluation par 20 min" sub="Match après match, trait = sa moyenne">
+      <Card title="Évaluation (ÉVAL)" sub="Match après match, trait = sa moyenne">
+        <div className="mb-1"><Segmented value={evMode} onChange={setEvMode} options={[["match", "Par match"], ["20", "Par 20 min"]]} /></div>
         {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : (
-          <VBars vals={evals} labels={rows.map(lab)} line={evAvg} color={(v) => (v >= 0 ? C.teal : C.blue)} label="Évaluation par 20 minutes" />
+          <VBars
+            vals={evMode === "match" ? evMatch : evals}
+            labels={rows.map(lab)}
+            line={evMode === "match" ? mean(evMatch) : evAvg}
+            color={(v) => (v >= 0 ? C.teal : C.blue)}
+            label={evMode === "match" ? "Évaluation par match" : "Évaluation par 20 minutes"}
+          />
         )}
       </Card>
 
       <Card title="Balles perdues et temps de jeu" sub="Balles perdues par match, minutes jouées sous le nom du match">
         {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : (
           <VBars vals={rows.map((r) => r.t.to)} labels={rows.map((r) => `${lab(r)} · ${Math.round(r.t.sec / 60)}’`)} fmt={(v) => String(v)} color={() => C.blue} label="Balles perdues et minutes" />
+        )}
+      </Card>
+
+      <Card title="Rebonds par match" sub="Rebonds défensifs et offensifs">
+        {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : (
+          <StackedBars labels={per.labels} series={[{ name: "Défensifs", color: "#0F766E", vals: per.rd }, { name: "Offensifs", color: "#2DD4BF", vals: per.ro }]} />
+        )}
+      </Card>
+
+      <Card title="Réussite aux tirs" sub="Tirs à 2 et 3 points, et lancers francs (en %) : un match sans tentative n’a pas de point">
+        {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : (
+          <Lines labels={per.labels} max={100} suffix=" %" series={[{ name: "Tirs", color: C.blue, vals: per.tir }, { name: "Lancers francs", color: C.teal, vals: per.lf }]} />
+        )}
+      </Card>
+
+      <Card title="Activité défensive" sub="Interceptions et contres par match">
+        {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : (
+          <GroupedBars a={per.st} b={per.bl} labels={per.labels} la="Interceptions" lb="Contres" ca="#7C3AED" cb={C.blue} />
+        )}
+      </Card>
+
+      <Card title="Duel physique" sub="Fautes subies (elle en provoque) et fautes commises">
+        {rows.length === 0 ? <Empty>Pas de temps de jeu.</Empty> : (
+          <Lines labels={per.labels} series={[{ name: "Fautes subies", color: C.blue, vals: per.fd }, { name: "Fautes commises", color: C.amber, vals: per.f }]} />
+        )}
+      </Card>
+
+      <Card title="Sélection de tirs" sub="Répartition de ses tirs tentés sur la période">
+        {me.t.p2a + me.t.p3a + me.t.fa === 0 ? <Empty>Aucun tir tenté.</Empty> : (
+          <Donut parts={[{ label: "Tirs à 2 points", value: me.t.p2a, color: C.blue }, { label: "Tirs à 3 points", value: me.t.p3a, color: "#7C3AED" }, { label: "Lancers francs", value: me.t.fa, color: C.amber }]} />
         )}
       </Card>
 
