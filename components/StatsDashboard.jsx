@@ -63,7 +63,7 @@ function Scatter({ pts, xl, yl }) {
   const sy = (v) => H - B - 10 - ((v - ym) / (yM - ym || 1)) * (H - T - B - 20);
   const showLabels = pts.length <= 8;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`${yl} selon ${xl}`}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto w-full max-w-[400px]" role="img" aria-label={`${yl} selon ${xl}`}>
       <line x1={L} x2={W - R} y1={H - B} y2={H - B} stroke={C.grid} />
       <line x1={L} x2={L} y1={T} y2={H - B} stroke={C.grid} />
       <text x={W / 2} y={H - 6} textAnchor="middle" fontSize="10" fill={C.mut}>{xl} →</text>
@@ -88,7 +88,7 @@ function VBars({ vals, labels, line, color, fmt = f1, label }) {
   const y = (v) => T + ((mx - v) / span) * (H - T - B);
   const y0 = y(0), g = W / vals.length, bw = Math.min(40, g - 10);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={label}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto w-full max-w-[400px]" role="img" aria-label={label}>
       <line x1="0" x2={W} y1={y0} y2={y0} stroke={C.grid} />
       {vals.map((v, i) => {
         const cx = g * i + g / 2, y1 = y(v);
@@ -115,7 +115,7 @@ function GroupedBars({ a, b, labels, la, lb, ca = C.teal, cb = C.coral }) {
   const mx = Math.max(1, ...a, ...b), g = W / a.length, bw = Math.min(26, g / 2 - 4);
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`${la} et ${lb}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto w-full max-w-[400px]" role="img" aria-label={`${la} et ${lb}`}>
         {a.map((x, i) => {
           const cx = g * i + g / 2;
           return (
@@ -180,17 +180,28 @@ function Dumbbell({ rows }) {
   return (
     <div>
       {rows.map((r) => {
-        const lo = Math.min(r.w, r.l), hi = Math.max(r.w, r.l), span = hi - lo || 1;
-        const x = (v) => 24 + ((v - lo) / span) * 232;
+        const lo = Math.min(r.w, r.l), hi = Math.max(r.w, r.l), span = hi - lo;
+        const pos = (v) => (span === 0 ? 50 : 6 + ((v - lo) / span) * 88);
+        const same = span === 0;
         return (
-          <svg key={r.label} viewBox="0 0 280 38" className="w-full" role="img" aria-label={r.label}>
-            <text x="0" y="10" fontSize="10.5" fill={C.ink}>{r.label}</text>
-            <line x1={x(lo)} x2={x(hi)} y1="26" y2="26" stroke={C.grid} strokeWidth="3" />
-            <circle cx={x(r.w)} cy="26" r="6" fill={C.teal} />
-            <circle cx={x(r.l)} cy="26" r="6" fill={C.amber} />
-            <text x={x(r.w)} y="16" textAnchor="middle" fontSize="9.5" fontWeight="700" fill={C.teal}>{r.fmt(r.w)}</text>
-            <text x={x(r.l)} y="16" textAnchor="middle" fontSize="9.5" fontWeight="700" fill={C.amber}>{r.fmt(r.l)}</text>
-          </svg>
+          <div key={r.label} className="my-2.5">
+            <div className="flex items-baseline justify-between gap-2 text-xs">
+              <span className="text-ink/70">{r.label}</span>
+              <span className="text-[11px]">
+                <b style={{ color: C.teal }}>{r.fmt(r.w)}</b>
+                <span className="text-ink/30"> / </span>
+                <b style={{ color: C.amber }}>{r.fmt(r.l)}</b>
+                {same && <span className="ml-1 text-ink/40">identique</span>}
+              </span>
+            </div>
+            <div className="relative mt-1.5 h-2 rounded-full bg-sand">
+              {!same && (
+                <div className="absolute top-0 h-full rounded-full bg-ink/10" style={{ left: `${Math.min(pos(r.w), pos(r.l))}%`, width: `${Math.abs(pos(r.w) - pos(r.l))}%` }} />
+              )}
+              <i className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white" style={{ left: `${pos(r.w)}%`, background: C.teal }} />
+              <i className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white" style={{ left: `${pos(r.l)}%`, background: C.amber, opacity: same ? 0.55 : 1 }} />
+            </div>
+          </div>
         );
       })}
       <div className="flex gap-4 text-xs text-ink/60">
@@ -216,12 +227,20 @@ const CAT_LABELS = [["up", "Adversaire plus fort"], ["even", "Niveau proche"], [
 const CAT_SHORT = { up: "plus fort", even: "niveau proche", down: "plus faible" };
 const CAT_STYLE = { up: "bg-amber-100 text-amber-800", even: "bg-sand text-ink/60", down: "bg-blue-50 text-blue-600" };
 const LEVEL_BAND_TXT = 15;
-function TeamTab({ data, teamMatches }) {
+function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
   const [cx, setCx] = useState(0);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const played = data.matches;
   const withStats = teamMatches.filter((m) => m.has);
 
   const withLv = played.filter((m) => m.cat);
+  const issuesOf = (m) => {
+    const issues = [];
+    const d = Math.abs(m.us - m.t.pts);
+    if (d > 0) issues.push(`${d} point${d > 1 ? "s" : ""} ${m.us > m.t.pts ? "non attribué" : "en trop"}${d > 1 && m.us > m.t.pts ? "s" : ""} (score ${m.us}, joueuses ${m.t.pts})`);
+    if (m.q.length === 4 && Math.abs(m.t.sec - 12000) > 90) issues.push(`temps de jeu ${mmss(m.t.sec)} au lieu de 200:00`);
+    return issues;
+  };
   const wins = played.filter((m) => m.us > m.them).length;
   const losses = played.filter((m) => m.us < m.them).length;
 
@@ -256,15 +275,69 @@ function TeamTab({ data, teamMatches }) {
   // Fautes → lancers francs (saison)
   const tot = sumOf(withStats.map((m) => m.t));
 
+  const kpis = [
+    [`${wins}V – ${losses}D`, "Bilan"],
+    [played.length ? f1(mean(played.map((m) => m.us))) : "–", "Points marqués / match"],
+    [played.length ? f1(mean(played.map((m) => m.them))) : "–", "Points encaissés / match"],
+    [String(withStats.length), "Matchs avec statistiques"],
+  ];
+
+  // Bilan d'équipe : PDF construit à la demande (jsPDF chargé à ce moment-là).
+  async function exportTeam() {
+    setPdfBusy(true);
+    try {
+      const messages = CROSS.map((c) => {
+        const pts = withStats.map((m) => ({ x: c.x(m), y: c.y(m), label: m.short })).filter((p) => p.x != null);
+        return pts.length >= 4 ? `${c.label.replace(" → ", " et ")} : ${insight(pts, c.xd, c.yd, c.diff)}` : null;
+      }).filter(Boolean);
+      const { buildTeamSheetPdf } = await import("@/lib/teamSheetPdf");
+      const { blob, fileName } = await buildTeamSheetPdf({
+        team: teamLabel,
+        season: seasonLabel,
+        kpis,
+        results: teamMatches.map((m) => ({
+          date: m.short, opp: m.opp, level: m.lv ? `${m.lv.label} · ${m.lv.rank === 1 ? "1er" : `${m.lv.rank}e`}/${m.lv.size}` : "",
+          cat: m.cat ? CAT_SHORT[m.cat] : "", us: m.us, them: m.them, to: m.has ? m.t.to : null, st: m.has ? m.t.st : null,
+        })),
+        messages,
+        quarters: withQ.length ? { labels: qIdx.map(qLabel), us: qAvg("us"), them: qAvg("them") } : null,
+        heat: withQ.length ? { labels: qIdx.map(qLabel), rows: withQ.map((m) => ({ label: m.short, cells: qIdx.map((i) => (m.q[i] ? m.q[i].us - m.q[i].them : null)) })) } : null,
+        winLoss: winM.length && lossM.length ? IND.map(([label, get, fmt]) => ({ label, w: fmt(mean(winM.map(get))), l: fmt(mean(lossM.map(get))) })) : null,
+        levelCats: withLv.length
+          ? CAT_LABELS.map(([k, label]) => {
+              const ms = withLv.filter((m) => m.cat === k);
+              return { label, n: ms.length, record: ms.length ? `${ms.filter((m) => m.us > m.them).length}V – ${ms.filter((m) => m.us < m.them).length}D` : "–", avg: ms.length ? signed(mean(ms.map((m) => m.us - m.them))) : "–" };
+            })
+          : null,
+        fouls: withStats.length ? { fd: tot.fd, fa: tot.fa, fm: tot.fm, pct: pct(tot.fm, tot.fa) ?? 0 } : null,
+        reliability: withStats.map((m) => ({ label: `${m.short} ${m.opp}`, issues: issuesOf(m) })),
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   return (
     <div className="grid gap-4 sm:grid-cols-2">
+      <div className="flex justify-end sm:col-span-2">
+        <button
+          type="button"
+          disabled={pdfBusy || played.length === 0}
+          onClick={exportTeam}
+          className="rounded-full bg-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy/90 disabled:opacity-50"
+        >
+          {pdfBusy ? "Génération…" : "Bilan équipe (PDF)"}
+        </button>
+      </div>
+
       <div className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-4">
-        {[
-          [`${wins}V – ${losses}D`, "Bilan"],
-          [played.length ? f1(mean(played.map((m) => m.us))) : "–", "Points marqués / match"],
-          [played.length ? f1(mean(played.map((m) => m.them))) : "–", "Points encaissés / match"],
-          [String(withStats.length), "Matchs avec statistiques"],
-        ].map(([v, l]) => (
+        {kpis.map(([v, l]) => (
           <div key={l} className="rounded-card bg-white p-3 shadow-sm">
             <p className="font-display text-xl text-navy">{v}</p>
             <p className="text-xs text-ink/50">{l}</p>
@@ -303,13 +376,14 @@ function TeamTab({ data, teamMatches }) {
                 );
               })}
             </div>
-            <ul className="mt-3 space-y-1.5 text-sm">
+            <ul className="mt-3 divide-y divide-ink/5 text-sm">
               {withLv.map((m) => (
-                <li key={m.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="w-24 shrink-0 font-semibold text-navy">{m.label}</span>
-                  <span className="text-ink/60">{m.lv.label} · {m.lv.rank === 1 ? "1er" : `${m.lv.rank}ᵉ`}/{m.lv.size}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${CAT_STYLE[m.cat]}`}>{CAT_SHORT[m.cat]}</span>
-                  <span className="ml-auto font-semibold text-navy">{m.us}-{m.them}</span>
+                <li key={m.id} className="flex items-center gap-2 py-1.5">
+                  <span className="w-10 shrink-0 text-xs font-semibold text-navy">{m.short}</span>
+                  <span className="min-w-0 flex-1 truncate" title={m.opp}>{m.opp}</span>
+                  <span className="hidden shrink-0 text-xs text-ink/50 sm:inline">{m.lv.label} · {m.lv.rank === 1 ? "1er" : `${m.lv.rank}ᵉ`}/{m.lv.size}</span>
+                  <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${CAT_STYLE[m.cat]}`}>{CAT_SHORT[m.cat]}</span>
+                  <span className="w-14 shrink-0 text-right font-semibold text-navy">{m.us}-{m.them}</span>
                 </li>
               ))}
             </ul>
@@ -370,13 +444,11 @@ function TeamTab({ data, teamMatches }) {
         {withStats.length === 0 ? <Empty>Pas encore de statistiques saisies.</Empty> : (
           <ul className="space-y-1.5 text-sm">
             {withStats.map((m) => {
-              const issues = [];
-              if (m.us !== m.t.pts) issues.push(`${Math.abs(m.us - m.t.pts)} point${Math.abs(m.us - m.t.pts) > 1 ? "s" : ""} ${m.us > m.t.pts ? "non attribué" : "en trop"}${Math.abs(m.us - m.t.pts) > 1 ? "s" : ""} (score ${m.us}, joueuses ${m.t.pts})`);
-              if (m.q.length === 4 && Math.abs(m.t.sec - 12000) > 90) issues.push(`temps de jeu ${mmss(m.t.sec)} au lieu de 200:00`);
+              const issues = issuesOf(m);
               return (
                 <li key={m.id} className="flex items-start gap-2">
                   <span className={`mt-0.5 inline-block h-2.5 w-2.5 shrink-0 rounded-full ${issues.length ? "bg-amber-500" : "bg-emerald-500"}`} />
-                  <span><span className="font-semibold text-navy">{m.label}</span>{" · "}<span className="text-ink/60">{issues.length ? issues.join(" ; ") : "données complètes"}</span></span>
+                  <span className="min-w-0"><span className="font-semibold text-navy">{m.short}</span>{" · "}<span className="text-ink/60">{issues.length ? issues.join(" ; ") : "données complètes"}</span></span>
                 </li>
               );
             })}
@@ -481,7 +553,7 @@ function IndividualTab({ data, rowsByPlayer, matchById, defaultPlayerId, seasonL
         axes: axes.map((x) => x.label),
         matches: rows.map((r, i) => {
           const m = matchById.get(r.m);
-          return { label: m?.label ?? "", result: m ? `${m.us > m.them ? "V" : m.us < m.them ? "D" : "N"} ${m.us}-${m.them}` : "", level: m?.lv ? `${m.lv.label} · ${m.lv.rank}/${m.lv.size}` : "", min: Math.round(r.t.sec / 60), pts: r.t.pts, reb: rebs(r.t), as: r.t.as, st: r.t.st, to: r.t.to, ev20: evals[i] };
+          return { label: m ? `${m.short} ${m.opp}` : "", result: m ? `${m.us > m.them ? "V" : m.us < m.them ? "D" : "N"} ${m.us}-${m.them}` : "", level: m?.lv ? `${m.lv.label} · ${m.lv.rank}/${m.lv.size}` : "", min: Math.round(r.t.sec / 60), pts: r.t.pts, reb: rebs(r.t), as: r.t.as, st: r.t.st, to: r.t.to, ev20: evals[i] };
         }),
         records: RECORDS.map(([name, get]) => { const b = best(get); return b && get(b.t) > 0 ? { name, value: get(b.t), match: lab(b) } : null; }).filter(Boolean),
         goals: GOALS.map((g) => ({ label: g.label, cur: g.cur, goal: g.goal, cap: g.cap, ok: g.cap ? g.cur <= g.goal : g.cur >= g.goal })),
@@ -746,7 +818,7 @@ function RankingTab({ data, rowsByPlayer, lastMatchId }) {
 }
 
 // -------------------------------------------------------------------- RACINE
-export default function StatsDashboard({ data: rawData, defaultPlayerId, seasonLabel }) {
+export default function StatsDashboard({ data: rawData, defaultPlayerId, seasonLabel, teamLabel }) {
   const [tab, setTab] = useState("equipe");
 
   const { data, teamMatches, rowsByPlayer, matchById, lastMatchId, missingNew } = useMemo(() => {
@@ -794,7 +866,7 @@ export default function StatsDashboard({ data: rawData, defaultPlayerId, seasonL
           l’ajout de ces colonnes. Ouvre la feuille du match puis « Charger depuis TeamStats » pour les récupérer.
         </p>
       )}
-      {tab === "equipe" && <TeamTab data={data} teamMatches={teamMatches} />}
+      {tab === "equipe" && <TeamTab data={data} teamMatches={teamMatches} seasonLabel={seasonLabel} teamLabel={teamLabel} />}
       {tab === "indiv" && <IndividualTab data={data} rowsByPlayer={rowsByPlayer} matchById={matchById} defaultPlayerId={defaultPlayerId} seasonLabel={seasonLabel} />}
       {tab === "classement" && <RankingTab data={data} rowsByPlayer={rowsByPlayer} lastMatchId={lastMatchId} />}
     </div>

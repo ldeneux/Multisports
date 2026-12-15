@@ -1323,7 +1323,7 @@ function StatsTab({
         )
       )}
 
-      <StatsDashboard data={dashboardData} defaultPlayerId={selectedPlayerId} seasonLabel={selectedSeason} />
+      <StatsDashboard data={dashboardData} defaultPlayerId={selectedPlayerId} seasonLabel={selectedSeason} teamLabel={selectedPhase?.our_team_name ?? ""} />
     </div>
   );
 }
