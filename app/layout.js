@@ -1,17 +1,11 @@
-import { Archivo_Black, Source_Sans_3 } from "next/font/google";
+// Polices hébergées dans le projet (paquets @fontsource) : plus aucun appel à Google
+// Fonts pendant le build (next/font/google plantait quand Google renvoie des URLs de
+// police sans extension) ni dans le navigateur des visiteurs.
+import "@fontsource/archivo-black/latin-400.css";
+import "@fontsource/source-sans-3/latin-400.css";
+import "@fontsource/source-sans-3/latin-600.css";
+import "@fontsource/source-sans-3/latin-700.css";
 import "./globals.css";
-
-const archivoBlack = Archivo_Black({
-  subsets: ["latin"],
-  weight: "400",
-  variable: "--font-display",
-});
-
-const sourceSans = Source_Sans_3({
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  variable: "--font-body",
-});
 
 export const metadata = {
   title: "Sport Famille",
@@ -26,7 +20,7 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="fr" className={`${archivoBlack.variable} ${sourceSans.variable}`}>
+    <html lang="fr">
       <body className="font-body min-h-screen">{children}</body>
     </html>
   );

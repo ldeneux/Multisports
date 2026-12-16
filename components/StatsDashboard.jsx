@@ -22,11 +22,16 @@ const positives = (s) => s.pts + rebs(s) + s.as + s.st + s.bl;
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
 // ---------------------------------------------------------------- briques UI
-function Card({ title, sub, children, className = "" }) {
+function Card({ title, sub, action, children, className = "" }) {
   return (
     <div className={`rounded-card bg-white p-4 shadow-sm ${className}`}>
-      <p className="text-sm font-semibold text-navy">{title}</p>
-      {sub && <p className="mb-2 mt-0.5 text-xs text-ink/50">{sub}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-navy">{title}</p>
+          {sub && <p className="mb-2 mt-0.5 text-xs text-ink/50">{sub}</p>}
+        </div>
+        {action}
+      </div>
       {children}
     </div>
   );
@@ -57,7 +62,7 @@ const selectCls = "rounded-lg border border-ink/15 bg-white px-3 py-2 text-sm te
 
 // ------------------------------------------------------------ graphiques SVG
 function Scatter({ pts, xl, yl }) {
-  const W = 320, H = 210, L = 40, R = 14, T = 16, B = 34;
+  const W = 320, H = 220, L = 40, R = 14, T = 30, B = 34;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const xm = Math.min(...xs), xM = Math.max(...xs), ym = Math.min(...ys), yM = Math.max(...ys);
   const sx = (v) => L + 14 + ((v - xm) / (xM - xm || 1)) * (W - L - R - 28);
@@ -367,16 +372,24 @@ function TeamTab({ data, teamMatches, seasonLabel, teamLabel }) {
         ))}
       </div>
 
-      <Card className="sm:col-span-2" title="Ce qui fait gagner l’équipe" sub="Un point = un match (ambre = le plus récent). Passe sur un point pour voir le match.">
-        <select value={cx} onChange={(e) => setCx(+e.target.value)} className={selectCls} aria-label="Croisement">
-          {CROSS.map((c, i) => <option key={c.label} value={i}>{c.label}</option>)}
-        </select>
+      <Card
+        className="sm:col-span-2"
+        title="Ce qui fait gagner l’équipe"
+        sub="Un point = un match (ambre = le plus récent). Passe sur un point pour voir le match."
+        action={
+          <select value={cx} onChange={(e) => setCx(+e.target.value)} className={selectCls} aria-label="Croisement">
+            {CROSS.map((c, i) => <option key={c.label} value={i}>{c.label}</option>)}
+          </select>
+        }
+      >
         {crPts.length < 2 ? <Empty>Pas encore assez de matchs avec ces données.</Empty> : (
-          <>
+          <div className="grid items-center gap-4 sm:grid-cols-2">
             <Scatter pts={crPts} xl={cr.xl} yl={cr.yl} />
-            <p className="text-sm text-navy">{insight(crPts, cr.xd, cr.yd, cr.diff)}</p>
-            <p className="mt-1 text-[11px] text-ink/40">Sur un petit nombre de matchs, c’est une piste de travail, pas une règle.</p>
-          </>
+            <div>
+              <p className="text-sm font-medium text-navy">{insight(crPts, cr.xd, cr.yd, cr.diff)}</p>
+              <p className="mt-2 text-[11px] text-ink/40">Sur un petit nombre de matchs, c’est une piste de travail, pas une règle.</p>
+            </div>
+          </div>
         )}
       </Card>
 

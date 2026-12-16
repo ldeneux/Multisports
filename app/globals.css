@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  --font-display: "Archivo Expanded", "Archivo", sans-serif;
+  --font-display: "Archivo Black", "Archivo", sans-serif;
   --font-body: "Source Sans 3", sans-serif;
 }
 
