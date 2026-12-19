@@ -136,14 +136,45 @@ SITE = "https://competitions.ffbb.com"
 CLUB_NOM = "OLYMPIC SATHONAY"
 CLUB_CODE = "ARA0069106"                      # code FFBB du club (ligue ARA, comité 0069)
 CLUB_URL = f"{SITE}/ligues/ara/comites/0069/clubs/{CLUB_CODE.lower()}"
-BASE_COMPETITIONS = f"{SITE}/ligues/ara/comites/0069/competitions"
+# Les compétitions départementales sont sous …/comites/0069/competitions/<code>, les compétitions
+# régionales (RM2, coupes régionales…) directement sous …/ligues/ara/competitions/<code>.
+PREFIXES = ["/ligues/ara/comites/0069", "/ligues/ara"]
+BASE_COMPETITIONS = f"{SITE}{PREFIXES[0]}/competitions"
 DOSSIER = CONFIG.parent
 PAUSE = 0.4   # secondes entre deux pages (on reste poli avec le site)
 
-RE_LIEN = re.compile(r"/competitions/([A-Za-z0-9_.~%-]+)\?([^\"'\\\s<>]*)")
+RE_LIEN = re.compile(r"((?:/ligues/[A-Za-z0-9_-]+)?(?:/comites/[A-Za-z0-9_-]+)?)/competitions/([A-Za-z0-9_.~%-]+)\?([^\"'\\\s<>]*)")
 RE_POULE = re.compile(r'"(?:idPoule|id_poule|pouleId|poule_id)"\s*:\s*(?:\{\s*"id"\s*:\s*)?"?(\d{9,})')
+# Poule d'une rencontre de l'équipe, telle qu'elle figure dans les données de sa page : "idPoule":{"id":"…"}
+RE_POULE_STRICT = re.compile(r'"idPoule"\s*:\s*\{\s*"id"\s*:\s*"(\d{9,})"')
 RE_PHASE = re.compile(r'"(?:idCompetition|id_competition|competitionId|competition_id|idPhase|phaseId)"\s*:\s*(?:\{\s*"id"\s*:\s*)?"?(\d{9,})')
 RE_ENG_JSON = re.compile(r'"(?:idEngagement|engagementId|id_engagement)"\s*:\s*(?:\{\s*"id"\s*:\s*)?"?(\d{12,})')
+
+
+# Début d'une phase / d'une poule dans le JSON d'une page de poule. Chaque page embarque TOUTE la
+# compétition : toutes ses phases, leurs poules et classements, avec l'adresse des équipes
+# (…/clubs/<code>/equipes/<id>). Les équipes d'une phase qui vient de sortir y figurent donc
+# déjà, même si la page du club ne les liste pas encore.
+RE_DEBUT_PHASE = re.compile(r'\{"id":"(\d{9,})","competition_origine_niveau"')
+RE_DEBUT_POULE = re.compile(r'\{"nom":"[^"]*","id":"(\d{9,})","classements"')
+
+
+def poules_du_club_dans_la_competition(txt):
+    """[(phase, poule, [engagements du club])] pour toutes les poules de la compétition où figure
+    une équipe du club (phase en cours, passées ou toutes récentes)."""
+    jalons = sorted([(m.start(), "phase", m.group(1)) for m in RE_DEBUT_PHASE.finditer(txt)]
+                    + [(m.start(), "poule", m.group(1)) for m in RE_DEBUT_POULE.finditer(txt)])
+    motif = re.compile(r"/clubs/" + re.escape(CLUB_CODE.lower()) + r"/equipes/(\d{6,})", re.I)
+    trouvees, phase = [], None
+    for i, (debut, genre, ident) in enumerate(jalons):
+        if genre == "phase":
+            phase = ident
+            continue
+        fin = jalons[i + 1][0] if i + 1 < len(jalons) else len(txt)
+        engagements = list(dict.fromkeys(motif.findall(txt[debut:fin])))
+        if engagements:
+            trouvees.append((phase, ident, engagements))
+    return trouvees
 
 
 def telecharger(url):
@@ -193,24 +224,46 @@ def engagements_du_club(txt):
 
 def candidats_equipe(txt):
     """Poules possibles pour une équipe : d'abord les liens …/competitions/<code>?poule=…&phase=…
-    de sa page ; à défaut, les identifiants de poule / compétition présents dans ses données."""
-    vus, res = set(), []
+    de sa page (avec LEUR chemin : départemental ou régional) ; à défaut, les identifiants de poule /
+    compétition présents dans ses données. Pour chaque poule, les autres chemins possibles sont
+    ajoutés en variantes, essayées seulement si les premiers essais échouent (404 notamment)."""
+    vus, primaires, variantes, liens_phase = set(), [], [], []
+
+    def ajouter(prefixe, slug, poule, phase, via):
+        cle = (prefixe, slug, poule, phase)
+        if cle in vus:
+            return
+        vus.add(cle)
+        c = {"base": f"{SITE}{prefixe}/competitions/{slug}", "poule": poule, "phase": phase, "via": via}
+        (primaires if via != "variante" else variantes).append(c)
+
     for m in RE_LIEN.finditer(txt):
-        q = parse_qs(m.group(2))
+        q = parse_qs(m.group(3))
         poule = (q.get("poule") or [""])[0]
         phase = (q.get("phase") or [""])[0] or None
-        cle = (m.group(1), poule, phase)
-        if re.fullmatch(r"\d{9,}", poule) and cle not in vus:
-            vus.add(cle)
-            res.append({"base": f"{BASE_COMPETITIONS}/{m.group(1)}", "poule": poule, "phase": phase, "via": "lien"})
-    if res:
-        return res
-    poules = list(dict.fromkeys(RE_POULE.findall(txt)))[:3]
-    phases = list(dict.fromkeys(RE_PHASE.findall(txt)))[:3] or [None]
-    for p in poules:
-        for ph in phases:
-            res.append({"base": f"{BASE_COMPETITIONS}/{ph or 'x'}", "poule": p, "phase": ph, "via": "identifiants"})
-    return res
+        if re.fullmatch(r"\d{9,}", poule):
+            ajouter(m.group(1) or PREFIXES[0], m.group(2), poule, phase, "lien")
+            for pre in PREFIXES:
+                ajouter(pre, m.group(2), poule, phase, "variante")
+        elif phase and re.fullmatch(r"\d{9,}", phase):
+            # Lien de compétition sans poule (ex. coupes) : …/competitions/crmlsm?phase=…
+            # La poule de l'équipe se lit alors dans les données de la page.
+            liens_phase.append((m.group(1) or PREFIXES[0], m.group(2), phase))
+    if not primaires and liens_phase:
+        poules_page = list(dict.fromkeys(RE_POULE_STRICT.findall(txt)))[:4]
+        for prefixe, slug, phase in dict.fromkeys(liens_phase):
+            for poule in poules_page:
+                ajouter(prefixe, slug, poule, phase, "lien-phase")
+                for pre in PREFIXES:
+                    ajouter(pre, slug, poule, phase, "variante")
+    if not primaires:
+        poules = list(dict.fromkeys(RE_POULE_STRICT.findall(txt) + RE_POULE.findall(txt)))[:4]
+        phases = list(dict.fromkeys(RE_PHASE.findall(txt)))[:3] or [None]
+        for p in poules:
+            for ph in phases:
+                for pre in PREFIXES:
+                    ajouter(pre, ph or "x", p, ph, "identifiants")
+    return primaires + variantes
 
 
 def candidat_depuis_lien(competition_url, poule_stockee):
@@ -267,6 +320,7 @@ def main():
 
     rapport = []        # une ligne par équipe / phase
     deposees = set()    # poules déjà déposées pendant ce lancement
+    a_decouvrir = {}    # poules du club repérées dans les pages des compétitions (nouvelles phases...)
 
     # --- 1) La liste des équipes, depuis la page du club -----------------------------------
     print("\n1/3  Recherche des équipes du club sur competitions.ffbb.com ...")
@@ -300,6 +354,8 @@ def main():
                 except Exception as e:
                     derniere = str(e)
                     continue
+                for ph, po, engs in poules_du_club_dans_la_competition(decoder(pages[0])):
+                    a_decouvrir.setdefault(po, {"base": c["base"], "poule": po, "phase": ph, "engs": engs})
                 ligne.update(poule=c["poule"], phase=c["phase"] or "", matchs=nb,
                              lien=f"{c['base']}?poule={c['poule']}" + (f"&phase={c['phase']}" if c["phase"] else ""))
                 if c["poule"] in deposees:
@@ -320,8 +376,42 @@ def main():
         marque = "OK " if ligne["statut"].startswith("OK") else "ERR"
         print(f"  [{i}/{len(engagements)}] {marque} {ligne['equipe'] or eng} - {ligne['statut']}")
 
+    # --- 2bis) Phases repérées dans les pages des compétitions ------------------------------
+    # Une nouvelle phase d'une compétition déjà connue (ex. la phase 3 de DFU15-2) n'est pas
+    # toujours listée sur la page du club : on la lit via les pages de la compétition.
+    a_traiter = [d for po, d in a_decouvrir.items() if po not in deposees]
+    if a_traiter:
+        print(f"\nPhases supplémentaires repérées dans les compétitions : {len(a_traiter)}")
+    for d in a_traiter:
+        if d["poule"] in deposees:
+            continue
+        ligne = {"engagement": "", "equipe": "(phase repérée dans la compétition)", "poule": d["poule"],
+                 "phase": d["phase"] or "", "lien": "", "matchs": "", "statut": ""}
+        try:
+            c = {"base": d["base"], "poule": d["poule"], "phase": d["phase"], "via": "compétition"}
+            derniere = "poule introuvable"
+            for eng in d["engs"]:
+                try:
+                    pages, nb = lire_poule(c, eng)
+                except Exception as e:
+                    derniere = str(e)
+                    continue
+                ligne.update(engagement=eng, matchs=nb,
+                             lien=f"{c['base']}?poule={c['poule']}" + (f"&phase={c['phase']}" if c["phase"] else ""))
+                deposer(token, c["poule"], pages)
+                deposees.add(c["poule"])
+                ligne["statut"] = "OK (compétition)"
+                break
+            else:
+                raise RuntimeError(derniere + " (calendrier pas encore publié ?)")
+        except Exception as e:
+            ligne["statut"] = f"ERREUR : {e}"
+        rapport.append(ligne)
+        marque = "OK " if ligne["statut"].startswith("OK") else "ERR"
+        print(f"  {marque} poule {ligne['poule']} (phase {ligne['phase']}) - {ligne['statut']}")
+
     # --- 3) Les phases déjà saisies dans l'appli (complément) -------------------------------
-    print("\n3/3  Phases déjà saisies dans l'appli ...")
+    print("\n3/3  Phases déjà saisies dans l'appli (complément) ...")
     try:
         phases = [p for p in lire_phases(token) if p.get("competition_url") or p.get("poule_id")]
     except Exception as e:
