@@ -9,6 +9,9 @@ const nextConfig = {
     ],
   },
   experimental: {
+    // Lecture des calendriers PDF (natation) : pdf-parse est chargé tel quel par Node
+    // au lieu d'être empaqueté par webpack (il embarque sa propre copie de pdf.js).
+    serverComponentsExternalPackages: ["pdf-parse"],
     // Next 14.2 garde en cache client ("Router Cache") le rendu des routes
     // dynamiques pendant 30s par défaut, y compris après un appel à
     // revalidatePath() depuis une Server Action — d'où l'impression que la

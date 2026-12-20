@@ -5,6 +5,7 @@ import SyncButton from "@/components/SyncButton";
 import ConfirmSubmitButton from "@/components/ConfirmSubmitButton";
 import ConfirmDialogButton from "@/components/ConfirmDialogButton";
 import PlannedYearSelect from "@/components/PlannedYearSelect";
+import PlannedPdfImport from "@/components/PlannedPdfImport";
 import UrlSelect from "@/components/UrlSelect";
 import MedalIcon from "@/components/MedalIcon";
 import MedalPicker from "@/components/MedalPicker";
@@ -332,6 +333,8 @@ function PlannedCompetitionsCard({ ps, plannedCompetitions, pastCompetitions, pl
         <span className="text-xs font-semibold text-ink/50">Année</span>
         <PlannedYearSelect years={years} value={selectedYear} basePath={yearBasePath} />
       </div>
+
+      <PlannedPdfImport participantSportId={ps.id} />
 
       <div className="overflow-x-auto border-t border-ink/5">
         <table className="w-full min-w-[1020px] border-collapse text-xs">

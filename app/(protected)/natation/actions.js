@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { readCalendarPdf } from "@/lib/swimCalendarPdf";
 
 const FFN_USER_AGENT = "Mozilla/5.0 (compatible; SportFamilleApp/1.0)";
 
@@ -671,6 +672,120 @@ export async function deletePlannedCompetition(formData) {
     .eq("id", formData.get("planned_competition_id"));
 
   revalidatePath("/natation");
+}
+
+// ---- Import d'un calendrier de compétitions au format PDF -------------------
+// Lit le PDF d'un comité/d'une ligue (tableau Intitulé | Bassin | Lieux | Dates | Organisation | Modalités),
+// renvoie les compétitions avec les champs de swim_planned_competitions, puis importe celles qui sont cochées.
+
+const MAX_PDF_BYTES = 12 * 1024 * 1024;
+
+function checkPdfUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw ?? "").trim());
+  } catch {
+    throw new Error("Adresse invalide : colle le lien complet du PDF (https://...).");
+  }
+  const h = url.hostname.toLowerCase();
+  const prive =
+    h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h.includes(":");
+  if (url.protocol !== "https:" || prive) throw new Error("Seuls les liens https:// vers un site public sont acceptés.");
+  return url;
+}
+
+async function downloadPdf(raw) {
+  let url = checkPdfUrl(raw);
+  for (let essai = 0; essai < 5; essai++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    let res;
+    try {
+      res = await fetch(url, {
+        redirect: "manual",
+        signal: ctrl.signal,
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; Multisports/1.0)", Accept: "application/pdf,*/*" },
+      });
+    } catch {
+      throw new Error("Impossible de télécharger ce lien (site injoignable ou trop lent).");
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+      url = checkPdfUrl(new URL(res.headers.get("location"), url).toString());
+      continue;
+    }
+    if (!res.ok) throw new Error(`Le site a répondu ${res.status} : vérifie le lien.`);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > MAX_PDF_BYTES) throw new Error("Ce PDF est trop volumineux (12 Mo maximum).");
+    if (buffer.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("Ce lien ne pointe pas vers un fichier PDF.");
+    return buffer;
+  }
+  throw new Error("Trop de redirections pour ce lien.");
+}
+
+const normTitle = (s) =>
+  String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\bclub\b/g, "").replace(/[^a-z0-9]+/g, "");
+
+// Renvoie { ok, rows, excluded } ou { ok:false, error } : pas d'exception, pour afficher le message tel quel.
+export async function readPlannedCalendarPdf(url, participantSportId) {
+  try {
+    const buffer = await downloadPdf(url);
+    const { rows, excluded, seasonStart } = await readCalendarPdf(buffer);
+    if (rows.length === 0) {
+      return { ok: false, error: "Aucune compétition reconnue : ce PDF n'a pas le tableau Intitulé / Bassin / Lieux / Dates." };
+    }
+    const supabase = createClient();
+    const { data: existing } = await supabase
+      .from("swim_planned_competitions")
+      .select("start_date, title")
+      .eq("participant_sport_id", participantSportId);
+    for (const r of rows) {
+      const n = normTitle(r.title);
+      r.duplicate = (existing ?? []).some((e) => {
+        const m = normTitle(e.title);
+        return e.start_date === r.start_date && m && n && (m === n || m.includes(n) || n.includes(m));
+      });
+    }
+    return { ok: true, rows, excluded, seasonStart };
+  } catch (e) {
+    return { ok: false, error: e?.message || "Lecture du PDF impossible." };
+  }
+}
+
+export async function importPlannedCompetitions(participantSportId, rows) {
+  try {
+    if (!participantSportId) return { ok: false, error: "Nageuse inconnue." };
+    const list = Array.isArray(rows) ? rows.slice(0, 300) : [];
+    const records = [];
+    for (const r of list) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r?.start_date ?? "")) continue;
+      const nb = Number(r.nb_days);
+      const pool = Number(r.pool_length);
+      const link = String(r.ffn_link ?? "").trim();
+      records.push({
+        participant_sport_id: participantSportId,
+        start_date: r.start_date,
+        start_time: /^\d{2}:\d{2}$/.test(r.start_time ?? "") ? r.start_time : null,
+        nb_days: Number.isInteger(nb) && nb >= 1 && nb <= 31 ? nb : 1,
+        title: String(r.title ?? "").trim().slice(0, 200) || null,
+        location: String(r.location ?? "").trim().slice(0, 120) || null,
+        comment: String(r.comment ?? "").trim().slice(0, 500) || null,
+        pool_length: pool === 25 || pool === 50 ? pool : null,
+        categories: String(r.categories ?? "").trim().slice(0, 120) || null,
+        ffn_link: /^https?:\/\//i.test(link) ? link.slice(0, 500) : null,
+      });
+    }
+    if (records.length === 0) return { ok: false, error: "Aucune compétition valide à importer (date manquante ?)." };
+    const supabase = createClient();
+    const { error } = await supabase.from("swim_planned_competitions").insert(records);
+    if (error) return { ok: false, error: `Ajout impossible : ${error.message}` };
+    revalidatePath("/natation");
+    return { ok: true, count: records.length };
+  } catch (e) {
+    return { ok: false, error: e?.message || "Import impossible." };
+  }
 }
 
 // ---- Médailles ------------------------------------------------------------
