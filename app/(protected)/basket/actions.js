@@ -1697,3 +1697,106 @@ export async function getMatchStatsPdfData(matchId) {
     players,
   };
 }
+
+// ---- Nettoyage après une synchro : phases dont la poule a quitté le cache -----------
+// Quand le club change de groupe, l'ancienne poule est retirée du cache par MiseAJourFFBB_Club,
+// mais la phase correspondante restait dans l'appli. On la supprime, à trois conditions :
+//   1) sa poule n'est plus dans ffbb_poule_cache ;
+//   2) une AUTRE phase de la même participante, dont la poule est bien en cache, couvre la MÊME
+//      PÉRIODE (mêmes dates de premier et dernier match) : c'est elle qui la remplace ;
+//   3) aucun match n'y est joué et aucune statistique n'y est saisie.
+// Sinon la phase est conservée et signalée. Cache vide = on ne supprime rien.
+export async function pruneObsoletePhases() {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Non connecté." };
+
+  const season = computeCurrentSeasonLabel();
+  const { data: cacheRows, error: cacheError } = await supabase.from("ffbb_poule_cache").select("poule_id");
+  if (cacheError) return { error: `Lecture du cache impossible (${cacheError.message}).` };
+  const inCache = new Set((cacheRows ?? []).map((r) => String(r.poule_id)));
+  if (inCache.size === 0) return { removed: [], kept: [], note: "Cache vide : rien n'a été supprimé." };
+
+  const { data: sport } = await supabase.from("sports").select("id").eq("slug", "basket").maybeSingle();
+  if (!sport) return { removed: [], kept: [] };
+  const { data: assignments } = await supabase
+    .from("participant_sports")
+    .select("id, participants(first_name)")
+    .eq("sport_id", sport.id);
+  const psIds = (assignments ?? []).map((a) => a.id);
+  if (psIds.length === 0) return { removed: [], kept: [] };
+
+  const { data: phases, error: phError } = await supabase
+    .from("basketball_phases")
+    .select("*")
+    .in("participant_sport_id", psIds)
+    .eq("season", season);
+  if (phError) return { error: `Lecture des phases impossible (${phError.message}).` };
+
+  const withPoule = (phases ?? []).filter((p) => p.poule_id);
+  const orphans = withPoule.filter((p) => !inCache.has(String(p.poule_id)));
+  if (orphans.length === 0) return { removed: [], kept: [] };
+
+  // Période de chaque phase (dates du premier et du dernier match) et matchs joués
+  const { data: matches, error: mError } = await supabase
+    .from("basketball_matches")
+    .select("id, phase_id, match_date, status")
+    .in("phase_id", withPoule.map((p) => p.id));
+  if (mError) return { error: `Lecture des matchs impossible (${mError.message}).` };
+  const info = new Map();
+  for (const p of withPoule) info.set(p.id, { from: null, to: null, played: false, matchIds: [] });
+  for (const m of matches ?? []) {
+    const i = info.get(m.phase_id);
+    if (!i) continue;
+    const day = String(m.match_date ?? "").slice(0, 10);
+    if (day) {
+      if (!i.from || day < i.from) i.from = day;
+      if (!i.to || day > i.to) i.to = day;
+    }
+    if (m.status === "joue") i.played = true;
+    i.matchIds.push(m.id);
+  }
+
+  const nameOf = (psId) => (assignments ?? []).find((a) => a.id === psId)?.participants?.first_name || "Participante";
+  const labelOf = (p) => [p.competition_name, p.poule_label].filter(Boolean).join(" - ") || p.phase_name;
+  const removed = [];
+  const kept = [];
+  for (const o of orphans) {
+    const base = { name: nameOf(o.participant_sport_id), label: labelOf(o), poule: String(o.poule_id) };
+    const mine = info.get(o.id);
+    const replacement = withPoule.find((k) => {
+      if (k.id === o.id || k.participant_sport_id !== o.participant_sport_id || !inCache.has(String(k.poule_id))) return false;
+      const ki = info.get(k.id);
+      return mine.from && mine.to && ki.from === mine.from && ki.to === mine.to;
+    });
+    if (!replacement) {
+      kept.push({ ...base, reason: "aucune autre poule de la même période : conservée" });
+      continue;
+    }
+    if (mine.played) {
+      kept.push({ ...base, reason: "des matchs y sont déjà joués : conservée" });
+      continue;
+    }
+    if (mine.matchIds.length > 0) {
+      const { count } = await supabase
+        .from("basketball_match_stats")
+        .select("match_id", { count: "exact", head: true })
+        .in("match_id", mine.matchIds);
+      if ((count ?? 0) > 0) {
+        kept.push({ ...base, reason: "des statistiques y sont saisies : conservée" });
+        continue;
+      }
+    }
+    const { error: delError } = await supabase.from("basketball_phases").delete().eq("id", o.id);
+    if (delError) {
+      kept.push({ ...base, reason: `suppression impossible (${delError.message})` });
+      continue;
+    }
+    removed.push(base);
+  }
+
+  if (removed.length > 0) revalidatePath("/basket");
+  return { removed, kept };
+}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { prepareTeamsSync, syncTeamsBatch } from "@/app/(protected)/basket/actions";
+import { prepareTeamsSync, syncTeamsBatch, pruneObsoletePhases } from "@/app/(protected)/basket/actions";
 
 const BATCH = 4;
 
@@ -17,6 +17,7 @@ export default function SyncTeamsButton() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [results, setResults] = useState(null);
   const [info, setInfo] = useState(null);
+  const [prune, setPrune] = useState(null);
   const [error, setError] = useState("");
 
   async function run() {
@@ -25,6 +26,7 @@ export default function SyncTeamsButton() {
     setError("");
     setResults(null);
     setInfo(null);
+    setPrune(null);
     try {
       const prep = await prepareTeamsSync();
       if (prep.error) throw new Error(prep.error);
@@ -39,6 +41,9 @@ export default function SyncTeamsButton() {
         setResults([...all]);
         setProgress({ done: Math.min(i + BATCH, prep.pouleIds.length), total: prep.pouleIds.length });
       }
+      // Poules que le club a quittées (changement de groupe) : phases retirées si elles ne sont plus dans le cache.
+      const pr = await pruneObsoletePhases();
+      if (!pr.error) setPrune(pr);
       router.refresh();
     } catch (e) {
       setError(e?.message || String(e));
@@ -97,6 +102,34 @@ export default function SyncTeamsButton() {
             </div>
           )}
           {error && <p className="rounded-lg bg-cardinal-light p-2 text-cardinal-dark break-words">{error}</p>}
+
+          {prune && (prune.removed.length > 0 || prune.kept.length > 0 || prune.note) && (
+            <div className="space-y-1 rounded-lg bg-amber-50 p-2 text-amber-900">
+              {prune.removed.length > 0 && (
+                <>
+                  <p className="font-semibold">
+                    {prune.removed.length} phase(s) supprimée(s) : le club a changé de groupe, l&apos;ancienne poule n&apos;est plus dans le cache
+                  </p>
+                  <ul className="list-disc pl-4">
+                    {prune.removed.map((r) => (
+                      <li key={r.name + r.poule}>{r.name} : {r.label} (poule {r.poule})</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {prune.kept.length > 0 && (
+                <>
+                  <p className="font-semibold">{prune.kept.length} phase(s) absente(s) du cache, conservée(s)</p>
+                  <ul className="list-disc pl-4">
+                    {prune.kept.map((r) => (
+                      <li key={r.name + r.poule}>{r.name} : {r.label} : {r.reason}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {prune.note && <p>{prune.note}</p>}
+            </div>
+          )}
 
           {results && counts && (
             <details className="rounded-lg bg-sand p-2" open={counts.err > 0 || (!running && counts.ok > 0)}>

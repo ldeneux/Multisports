@@ -177,6 +177,37 @@ def poules_du_club_dans_la_competition(txt):
     return trouvees
 
 
+def phase_des_poules(txt):
+    """{poule: phase} pour toutes les poules listées dans les pages d'une compétition (tous clubs)."""
+    jalons = sorted([(m.start(), "phase", m.group(1)) for m in RE_DEBUT_PHASE.finditer(txt)]
+                    + [(m.start(), "poule", m.group(1)) for m in RE_DEBUT_POULE.finditer(txt)])
+    resultat, phase = {}, None
+    for _, genre, ident in jalons:
+        if genre == "phase":
+            phase = ident
+        else:
+            resultat[ident] = phase
+    return resultat
+
+
+def lire_cache(token, ids):
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/ffbb_poule_cache",
+                     params={"select": "poule_id,fetched_at,data", "poule_id": "in.(" + ",".join(ids) + ")"},
+                     headers=sb_headers(token), timeout=120)
+    if r.status_code != 200:
+        raise RuntimeError(f"lecture du cache impossible ({r.status_code}) : {r.text[:200]}")
+    return r.json()
+
+
+def supprimer_du_cache(token, ids):
+    h = sb_headers(token, write=True)
+    h["Prefer"] = "return=minimal"
+    r = requests.delete(f"{SUPABASE_URL}/rest/v1/ffbb_poule_cache",
+                        params={"poule_id": "in.(" + ",".join(ids) + ")"}, headers=h, timeout=60)
+    if r.status_code not in (200, 204):
+        raise RuntimeError(f"suppression impossible ({r.status_code}) : {r.text[:200]}")
+
+
 def telecharger(url):
     time.sleep(PAUSE)
     r = requests.get(url, headers=HEADERS_SITE, timeout=30)
@@ -321,6 +352,8 @@ def main():
     rapport = []        # une ligne par équipe / phase
     deposees = set()    # poules déjà déposées pendant ce lancement
     a_decouvrir = {}    # poules du club repérées dans les pages des compétitions (nouvelles phases...)
+    comp_info = {}      # par compétition lue : toutes ses poules, et celles où figure le club (données du jour)
+    debut_lancement = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
     # --- 1) La liste des équipes, depuis la page du club -----------------------------------
     print("\n1/3  Recherche des équipes du club sur competitions.ffbb.com ...")
@@ -354,8 +387,13 @@ def main():
                 except Exception as e:
                     derniere = str(e)
                     continue
-                for ph, po, engs in poules_du_club_dans_la_competition(decoder(pages[0])):
+                texte = decoder(pages[0])
+                du_club = poules_du_club_dans_la_competition(texte)
+                for ph, po, engs in du_club:
                     a_decouvrir.setdefault(po, {"base": c["base"], "poule": po, "phase": ph, "engs": engs})
+                info = comp_info.setdefault(c["base"], {"phase_de": {}, "club": set()})
+                info["phase_de"].update(phase_des_poules(texte))
+                info["club"] |= {po for _, po, _ in du_club}
                 ligne.update(poule=c["poule"], phase=c["phase"] or "", matchs=nb,
                              lien=f"{c['base']}?poule={c['poule']}" + (f"&phase={c['phase']}" if c["phase"] else ""))
                 if c["poule"] in deposees:
@@ -410,6 +448,45 @@ def main():
         marque = "OK " if ligne["statut"].startswith("OK") else "ERR"
         print(f"  {marque} poule {ligne['poule']} (phase {ligne['phase']}) - {ligne['statut']}")
 
+    # --- 2ter) Poules que le club a quittées (changement de groupe) --------------------------
+    # Les pages du jour listent, pour toute la compétition, la poule de chaque équipe. Si une poule
+    # ne contient plus le club alors que le club figure dans une AUTRE POULE DE LA MÊME PHASE (donc
+    # sur la même période), c'est qu'il a changé de groupe : l'ancienne poule est retirée du cache
+    # (seulement si ses anciennes pages montrent que c'était bien une poule du club : on ne touche
+    # jamais aux poules des autres clubs, ni aux phases où le club n'a pas de nouvelle poule).
+    quittees_certaines = set()
+    for info in comp_info.values():
+        phases_du_club = {info["phase_de"].get(po) for po in info["club"]} - {None}
+        for po, ph in info["phase_de"].items():
+            if po not in info["club"] and ph in phases_du_club:
+                quittees_certaines.add(po)
+    quittees_certaines -= deposees
+    a_supprimer = []
+    if quittees_certaines:
+        try:
+            for row in lire_cache(token, sorted(quittees_certaines)):
+                if str(row.get("fetched_at", ""))[:19] >= debut_lancement:
+                    continue                  # rafraîchie pendant ce lancement : à garder
+                anciennes = (row.get("data") or {}).get("pages") or []
+                if anciennes and any(po == str(row["poule_id"])
+                                     for _, po, _ in poules_du_club_dans_la_competition(decoder(anciennes[0]))):
+                    a_supprimer.append(str(row["poule_id"]))
+        except Exception as e:
+            print(f"\n  Nettoyage du cache impossible : {e}")
+    if a_supprimer:
+        print(f"\nPoules que le club a quittées, retirées du cache : {len(a_supprimer)}")
+        try:
+            if len(a_supprimer) > 10:
+                raise RuntimeError(f"{len(a_supprimer)} poules à retirer : trop pour être normal, rien n'est supprimé")
+            supprimer_du_cache(token, a_supprimer)
+            statut = "SUPPRIMÉE du cache (le club n'y figure plus)"
+        except Exception as e:
+            statut = f"ERREUR : {e}"
+        for po in a_supprimer:
+            rapport.append({"engagement": "", "equipe": "(poule quittée)", "poule": po, "phase": "", "lien": "",
+                            "matchs": "", "statut": statut})
+            print(f"  {'OK ' if statut.startswith('SUPPR') else 'ERR'} poule {po} - {statut}")
+
     # --- 3) Les phases déjà saisies dans l'appli (complément) -------------------------------
     print("\n3/3  Phases déjà saisies dans l'appli (complément) ...")
     try:
@@ -424,6 +501,11 @@ def main():
             c = candidat_depuis_lien(p.get("competition_url"), p.get("poule_id"))
             ligne.update(poule=c["poule"], phase=c["phase"] or "", lien=p.get("competition_url") or "")
             if c["poule"] in deposees:
+                continue
+            if c["poule"] in quittees_certaines:
+                ligne["statut"] = "IGNORÉE (le club a quitté cette poule)"
+                print(f"  --  {ligne['equipe']} (poule {c['poule']}) : le club a quitté cette poule")
+                rapport.append(ligne)
                 continue
             pages, nb = lire_poule(c)
             deposer(token, c["poule"], pages)
@@ -440,7 +522,7 @@ def main():
 
     # --- Bilan ---------------------------------------------------------------------------
     ok = sum(1 for r in rapport if r["statut"].startswith("OK"))
-    erreurs = len(rapport) - ok
+    erreurs = sum(1 for r in rapport if str(r.get("statut", "")).startswith("ERREUR"))
     try:
         DOSSIER.mkdir(parents=True, exist_ok=True)
         chemin = DOSSIER / "MiseAJourFFBB_Club_rapport.csv"
